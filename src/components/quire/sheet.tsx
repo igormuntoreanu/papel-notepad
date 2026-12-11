@@ -156,6 +156,24 @@ export type SheetActions = {
   font: (blockId: number, font: FontId) => void;
 };
 
+/**
+ * Selection mark for a menu row (FB-36).
+ *
+ * These used to be written as `{on ? " ✓" : ""}` straight into the row's children,
+ * which put the glyph inside the accessible name — so a screen reader announced
+ * "Word wrap check" and the mark drifted with label length. Rendered as a trailing,
+ * `aria-hidden` flex child instead: the name stays the label, and CSS parks it in
+ * the row's flex gutter. State is already carried by `aria-checked` wherever the
+ * row is a real menuitemradio/menuitemcheckbox.
+ */
+function Tick({ on }: { on: boolean }) {
+  return (
+    <span className="menu-tick" aria-hidden="true">
+      {on ? "✓" : ""}
+    </span>
+  );
+}
+
 /** Toolbar buttons that must not steal focus (and the selection) from the editor. */
 function Keep({
   label,
@@ -364,250 +382,256 @@ export function Sheet({
             {session.is_dirty() && <span className="dirty" role="img" aria-label="Unsaved" title="Not saved to a file" />}
           </div>
           <div className="sheet-tools-row">
-            {find.open ? (
-              <FindBar find={find} />
-            ) : (
-              <div className="sheet-tools" role="toolbar" aria-label="Text and sheet tools">
-                <div className="tool-group" role="group" aria-label="Paragraph style and font">
-                  <DropMenu
-                    className="tool text-only"
-                    ariaLabel={`Paragraph style: ${styleName(caretStyle)}`}
-                    title="Paragraph style for the selected lines (or the caret line)"
-                    label={
-                      <span>
-                        <span className="menu-stylename">{styleName(caretStyle)}</span> <ChevronDown size={13} aria-hidden="true" />
-                      </span>
-                    }
-                    items={TEXT_STYLES.map((style) => {
-                      const on = caretStyle === style.id;
-                      return (
-                        <button
-                          key={style.id}
-                          type="button"
-                          className="menu-item"
-                          role="menuitemradio"
-                          aria-checked={on}
-                          disabled={activeBlockId === null}
-                          onClick={() => activeBlockId !== null && actions.style(activeBlockId, style.id)}
-                          // Preview at 0.6x the real size so Title reads bigger than Body
-                          // without any row overflowing the menu.
-                          style={{ fontSize: `${Math.round(STYLE_SIZES[style.id] * 0.6)}px` }}
-                        >
-                          {style.name}
-                          <span className="menu-hint">{STYLE_SIZES[style.id]} px{on ? " ✓" : ""}</span>
-                        </button>
-                      );
-                    })}
-                  />
-                  <DropMenu
-                    className="tool text-only"
-                    ariaLabel={`Font: ${fontName(caretFont)}`}
-                    title="Font for the selected lines (or the caret line)"
-                    label={
-                      <span>
-                        <span className="menu-facename">{fontName(caretFont)}</span> <ChevronDown size={13} aria-hidden="true" />
-                      </span>
-                    }
-                    items={FONTS.map((font) => {
-                      const on = caretFont === font.id;
-                      return (
-                        <button
-                          key={font.id}
-                          type="button"
-                          className="menu-item"
-                          role="menuitemradio"
-                          aria-checked={on}
-                          disabled={activeBlockId === null}
-                          onClick={() => activeBlockId !== null && actions.font(activeBlockId, font.id)}
-                        >
-                          <span style={{ fontFamily: font.css }}>{font.name}</span>
-                          {on ? " ✓" : ""}
-                        </button>
-                      );
-                    })}
-                  />
-                </div>
-                <div className="tool-group" role="group" aria-label="Text style">
-                  <Keep label={`Bold${selHint}`} title="Bold (Ctrl+B)" pressed={styles.active.bold} disabled={noSel} onPress={() => styles.toggle("bold")}>
-                    <Bold />
-                  </Keep>
-                  <Keep label={`Italic${selHint}`} title="Italic (Ctrl+I)" pressed={styles.active.italic} disabled={noSel} onPress={() => styles.toggle("italic")}>
-                    <Italic />
-                  </Keep>
-                  <Keep label={`Underline${selHint}`} title="Underline (Ctrl+U)" pressed={styles.active.underline} disabled={noSel} onPress={() => styles.toggle("underline")}>
-                    <Underline />
-                  </Keep>
-                  <Keep label={`Strikethrough${selHint}`} title="Strikethrough (Ctrl+Shift+X)" pressed={styles.active.strike} disabled={noSel} onPress={() => styles.toggle("strike")}>
-                    <Strikethrough />
-                  </Keep>
-                </div>
-                <div className="tool-group swatches" role="group" aria-label="Ink color">
-                  {inks.map((ink) => (
-                    <Keep
-                      key={ink.id}
-                      label={`${ink.name} ink${selHint}`}
-                      title={`${ink.name} ink${selHint}`}
-                      className="swatch-btn ink"
-                      pressed={styles.hasSelection && styles.ink === ink.id}
-                      disabled={noSel}
-                      onPress={() => styles.setInk(ink.id)}
-                    >
-                      <span style={{ background: ink.color }} />
-                    </Keep>
-                  ))}
-                </div>
-                <div className="tool-group" role="group" aria-label="Edit">
-                  <Keep label="Undo" title="Undo (Ctrl+Z)" disabled={!session.can_undo()} onPress={actions.undo}>
-                    <Undo2 />
-                  </Keep>
-                  <Keep label="Redo" title="Redo (Ctrl+Y)" disabled={!session.can_redo()} onPress={actions.redo}>
-                    <Redo2 />
-                  </Keep>
-                  <Keep label="Find, replace, go to line" title="Find (Ctrl+F)" pressed={find.open} onPress={actions.find}>
-                    <Search />
-                  </Keep>
-                  <DropMenu
-                    className="tool"
-                    ariaLabel="Lists"
-                    title="Lists: bullet, 1., 1) or a."
-                    label={<List />}
-                    items={(
-                      [
-                        ["bullet", "Bullet •"],
-                        ["dot", "Numbered 1."],
-                        ["paren", "Numbered 1)"],
-                        ["letter", "Lettered a."],
-                        ["check", "Checklist [ ]"],
-                      ] as [ListKind, string][]
-                    ).map(([kind, label]) => (
+            {/* FB-35: Find used to *replace* this row, so every formatting control
+                disappeared while the user was searching. The toolbar is now
+                unconditional and Find adds its own row below it. */}
+            <div className="sheet-tools" role="toolbar" aria-label="Text and sheet tools">
+              <div className="tool-group" role="group" aria-label="Paragraph style and font">
+                <DropMenu
+                  className="tool text-only"
+                  ariaLabel={`Paragraph style: ${styleName(caretStyle)}`}
+                  title="Paragraph style for the selected lines (or the caret line)"
+                  label={
+                    <span>
+                      <span className="menu-stylename">{styleName(caretStyle)}</span> <ChevronDown size={13} aria-hidden="true" />
+                    </span>
+                  }
+                  items={TEXT_STYLES.map((style) => {
+                    const on = caretStyle === style.id;
+                    return (
                       <button
-                        key={kind}
+                        key={style.id}
                         type="button"
                         className="menu-item"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => actions.list(kind)}
+                        role="menuitemradio"
+                        aria-checked={on}
+                        disabled={activeBlockId === null}
+                        onClick={() => activeBlockId !== null && actions.style(activeBlockId, style.id)}
+                        // Preview at 0.6x the real size so Title reads bigger than Body
+                        // without any row overflowing the menu.
+                        style={{ fontSize: `${Math.round(STYLE_SIZES[style.id] * 0.6)}px` }}
                       >
-                        {label}
+                        {style.name}
+                        <span className="menu-hint">{STYLE_SIZES[style.id]} px</span>
+                        <Tick on={on} />
                       </button>
-                    ))}
-                  />
-                  <DropMenu
-                    className="tool"
-                    align="end"
-                    ariaLabel="Insert table"
-                    title="Insert table"
-                    label={<Table2 />}
-                    items={<TablePicker onPick={actions.table} />}
-                  />
-                  <Keep label="Insert image" title="Insert image" onPress={actions.image}>
-                    <ImagePlus />
-                  </Keep>
-                  {activeKind === "table" && activeBlockId !== null && (
-                    <Keep
-                      label="Delete table"
-                      title="Delete this table (Ctrl+Z restores it)"
-                      onPress={() => actions.deleteTable(activeBlockId)}
-                    >
-                      <Trash2 />
-                    </Keep>
-                  )}
-                </div>
-                <div className="tool-group" role="group" aria-label="Format">
-                  <DropMenu
-                    className="tool"
-                    align="end"
-                    ariaLabel="Format"
-                    title="Highlight, alignment, word wrap, zoom and date"
-                    label={
-                      <span className="format-button-label">
-                        <SlidersHorizontal size={15} aria-hidden="true" />
-                        <span className="format-label">Format</span>
-                        <ChevronDown size={13} aria-hidden="true" />
-                      </span>
-                    }
-                    items={
-                      <>
-                        <p className="menu-heading">Alignment</p>
-                        {ALIGNMENTS.map((align) => {
-                          const Icon =
-                            align.id === "left" ? AlignLeft : align.id === "center" ? AlignCenter : AlignRight;
-                          const on = caretAlign === align.id;
-                          const wrapOff = !note.wrap;
-                          return (
-                            <button
-                              key={align.id}
-                              type="button"
-                              className="menu-item"
-                              role="menuitemradio"
-                              aria-checked={on}
-                              disabled={activeBlockId === null || (activeKind !== "table" && wrapOff)}
-                              title={wrapOff ? `${align.name} (turn Word wrap on first)` : align.name}
-                              onClick={() => activeBlockId !== null && actions.align(activeBlockId, align.id)}
-                            >
-                              <Icon size={15} aria-hidden="true" /> {align.name}
-                              {on ? " ✓" : ""}
-                            </button>
-                          );
-                        })}
-                        <div className="menu-sep" role="separator" />
-                        <p className="menu-heading">Highlighter</p>
-                        <div className="menu-swatch-row">
-                          {HIGHLIGHTERS.map((hl) => (
-                            <button
-                              key={hl.id}
-                              type="button"
-                              className={hl.id === 0 ? "menu-swatch none" : "menu-swatch"}
-                              aria-label={hl.id === 0 ? `No highlight${selHint}` : `${hl.name} highlighter${selHint}`}
-                              title={hl.id === 0 ? `No highlight${selHint}` : `${hl.name} highlighter${selHint}`}
-                              aria-pressed={styles.hasSelection && styles.hl === hl.id}
-                              disabled={noSel}
-                              onClick={() => styles.setHl(hl.id)}
-                            >
-                              <span style={{ background: hl.color }} />
-                            </button>
-                          ))}
-                        </div>
-                        <button type="button" className="menu-item" disabled={noSel} onClick={styles.clear}>
-                          <Eraser size={15} aria-hidden="true" /> Clear styles
-                        </button>
-                        <div className="menu-sep" role="separator" />
-                        <button
-                          type="button"
-                          className="menu-item"
-                          role="menuitemcheckbox"
-                          aria-checked={note.wrap}
-                          onClick={actions.wrap}
-                        >
-                          <WrapText size={15} aria-hidden="true" /> Word wrap{note.wrap ? " ✓" : ""}
-                        </button>
-                        <div className="menu-sep" role="separator" />
-                        <p className="menu-heading">Zoom</p>
-                        <div className="menu-zoom">
-                          <button type="button" className="menu-item" title="Zoom out (Ctrl+-)" onClick={actions.zoomOut}>
-                            <ZoomOut size={15} aria-hidden="true" /> Smaller
-                          </button>
-                          <span className="menu-zoom-value">{Math.round((zoom / 16) * 100)}%</span>
-                          <button type="button" className="menu-item" title="Zoom in (Ctrl++)" onClick={actions.zoomIn}>
-                            <ZoomIn size={15} aria-hidden="true" /> Larger
-                          </button>
-                        </div>
-                        <div className="menu-sep" role="separator" />
-                        <p className="menu-heading">Insert date</p>
-                        <button type="button" className="menu-item" onClick={() => actions.date("local")}>
-                          Local format
-                        </button>
-                        <button type="button" className="menu-item" onClick={() => actions.date("eu")}>
-                          European (DD/MM/YYYY)
-                        </button>
-                        <button type="button" className="menu-item" onClick={() => actions.date("iso")}>
-                          ISO (YYYY-MM-DD)
-                        </button>
-                      </>
-                    }
-                  />
-                </div>
+                    );
+                  })}
+                />
+                <DropMenu
+                  className="tool text-only"
+                  ariaLabel={`Font: ${fontName(caretFont)}`}
+                  title="Font for the selected lines (or the caret line)"
+                  label={
+                    <span>
+                      <span className="menu-facename">{fontName(caretFont)}</span> <ChevronDown size={13} aria-hidden="true" />
+                    </span>
+                  }
+                  items={FONTS.map((font) => {
+                    const on = caretFont === font.id;
+                    return (
+                      <button
+                        key={font.id}
+                        type="button"
+                        className="menu-item"
+                        role="menuitemradio"
+                        aria-checked={on}
+                        disabled={activeBlockId === null}
+                        onClick={() => activeBlockId !== null && actions.font(activeBlockId, font.id)}
+                      >
+                        <span style={{ fontFamily: font.css }}>{font.name}</span>
+                        <Tick on={on} />
+                      </button>
+                    );
+                  })}
+                />
               </div>
-            )}
+              <div className="tool-group" role="group" aria-label="Text style">
+                <Keep label={`Bold${selHint}`} title="Bold (Ctrl+B)" pressed={styles.active.bold} disabled={noSel} onPress={() => styles.toggle("bold")}>
+                  <Bold />
+                </Keep>
+                <Keep label={`Italic${selHint}`} title="Italic (Ctrl+I)" pressed={styles.active.italic} disabled={noSel} onPress={() => styles.toggle("italic")}>
+                  <Italic />
+                </Keep>
+                <Keep label={`Underline${selHint}`} title="Underline (Ctrl+U)" pressed={styles.active.underline} disabled={noSel} onPress={() => styles.toggle("underline")}>
+                  <Underline />
+                </Keep>
+                <Keep label={`Strikethrough${selHint}`} title="Strikethrough (Ctrl+Shift+X)" pressed={styles.active.strike} disabled={noSel} onPress={() => styles.toggle("strike")}>
+                  <Strikethrough />
+                </Keep>
+              </div>
+              <div className="tool-group swatches" role="group" aria-label="Ink color">
+                {inks.map((ink) => (
+                  <Keep
+                    key={ink.id}
+                    label={`${ink.name} ink${selHint}`}
+                    title={`${ink.name} ink${selHint}`}
+                    className="swatch-btn ink"
+                    pressed={styles.hasSelection && styles.ink === ink.id}
+                    disabled={noSel}
+                    onPress={() => styles.setInk(ink.id)}
+                  >
+                    <span style={{ background: ink.color }} />
+                  </Keep>
+                ))}
+              </div>
+              <div className="tool-group" role="group" aria-label="Edit">
+                <Keep label="Undo" title="Undo (Ctrl+Z)" disabled={!session.can_undo()} onPress={actions.undo}>
+                  <Undo2 />
+                </Keep>
+                <Keep label="Redo" title="Redo (Ctrl+Y)" disabled={!session.can_redo()} onPress={actions.redo}>
+                  <Redo2 />
+                </Keep>
+                <Keep label="Find, replace, go to line" title="Find (Ctrl+F)" pressed={find.open} onPress={actions.find}>
+                  <Search />
+                </Keep>
+                <DropMenu
+                  className="tool"
+                  ariaLabel="Lists"
+                  title="Lists: bullet, 1., 1) or a."
+                  label={<List />}
+                  items={(
+                    [
+                      ["bullet", "Bullet •"],
+                      ["dot", "Numbered 1."],
+                      ["paren", "Numbered 1)"],
+                      ["letter", "Lettered a."],
+                      ["check", "Checklist [ ]"],
+                    ] as [ListKind, string][]
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className="menu-item"
+                      role="menuitem"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => actions.list(kind)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                />
+                <DropMenu
+                  className="tool"
+                  align="end"
+                  ariaLabel="Insert table"
+                  title="Insert table"
+                  label={<Table2 />}
+                  items={<TablePicker onPick={actions.table} />}
+                />
+                <Keep label="Insert image" title="Insert image" onPress={actions.image}>
+                  <ImagePlus />
+                </Keep>
+                {activeKind === "table" && activeBlockId !== null && (
+                  <Keep
+                    label="Delete table"
+                    title="Delete this table (Ctrl+Z restores it)"
+                    onPress={() => actions.deleteTable(activeBlockId)}
+                  >
+                    <Trash2 />
+                  </Keep>
+                )}
+              </div>
+              <div className="tool-group" role="group" aria-label="Format">
+                <DropMenu
+                  className="tool"
+                  align="end"
+                  ariaLabel="Format"
+                  title="Highlight, alignment, word wrap, zoom and date"
+                  label={
+                    <span className="format-button-label">
+                      <SlidersHorizontal size={15} aria-hidden="true" />
+                      <span className="format-label">Format</span>
+                      <ChevronDown size={13} aria-hidden="true" />
+                    </span>
+                  }
+                  items={
+                    <>
+                      <p className="menu-heading" role="presentation">Alignment</p>
+                      {ALIGNMENTS.map((align) => {
+                        const Icon =
+                          align.id === "left" ? AlignLeft : align.id === "center" ? AlignCenter : AlignRight;
+                        const on = caretAlign === align.id;
+                        const wrapOff = !note.wrap;
+                        return (
+                          <button
+                            key={align.id}
+                            type="button"
+                            className="menu-item"
+                            role="menuitemradio"
+                            aria-checked={on}
+                            disabled={activeBlockId === null || (activeKind !== "table" && wrapOff)}
+                            title={wrapOff ? `${align.name} (turn Word wrap on first)` : align.name}
+                            onClick={() => activeBlockId !== null && actions.align(activeBlockId, align.id)}
+                          >
+                            <Icon size={15} aria-hidden="true" /> {align.name}
+                            <Tick on={on} />
+                          </button>
+                        );
+                      })}
+                      <div className="menu-sep" role="separator" />
+                      <p className="menu-heading" role="presentation">Highlighter</p>
+                      <div className="menu-swatch-row" role="group" aria-label="Highlighter colour">
+                        {HIGHLIGHTERS.map((hl) => (
+                          <button
+                            key={hl.id}
+                            type="button"
+                            className={hl.id === 0 ? "menu-swatch none" : "menu-swatch"}
+                            aria-label={hl.id === 0 ? `No highlight${selHint}` : `${hl.name} highlighter${selHint}`}
+                            title={hl.id === 0 ? `No highlight${selHint}` : `${hl.name} highlighter${selHint}`}
+                            aria-pressed={styles.hasSelection && styles.hl === hl.id}
+                            disabled={noSel}
+                            onClick={() => styles.setHl(hl.id)}
+                          >
+                            <span style={{ background: hl.color }} />
+                          </button>
+                        ))}
+                      </div>
+                      <button type="button" className="menu-item" role="menuitem" disabled={noSel} onClick={styles.clear}>
+                        <Eraser size={15} aria-hidden="true" /> Clear styles
+                      </button>
+                      <div className="menu-sep" role="separator" />
+                      <button
+                        type="button"
+                        className="menu-item"
+                        role="menuitemcheckbox"
+                        aria-checked={note.wrap}
+                        onClick={actions.wrap}
+                      >
+                        <WrapText size={15} aria-hidden="true" /> Word wrap<Tick on={!!note.wrap} />
+                      </button>
+                      <div className="menu-sep" role="separator" />
+                      <p className="menu-heading" role="presentation">Zoom</p>
+                      <div className="menu-zoom" role="group" aria-label="Editor zoom">
+                        <button type="button" className="menu-item" role="menuitem" title="Zoom out (Ctrl+-)" onClick={actions.zoomOut}>
+                          <ZoomOut size={15} aria-hidden="true" /> Smaller
+                        </button>
+                        <span className="menu-zoom-value">{Math.round((zoom / 16) * 100)}%</span>
+                        <button type="button" className="menu-item" role="menuitem" title="Zoom in (Ctrl++)" onClick={actions.zoomIn}>
+                          <ZoomIn size={15} aria-hidden="true" /> Larger
+                        </button>
+                      </div>
+                      <div className="menu-sep" role="separator" />
+                      <p className="menu-heading" role="presentation">Insert date</p>
+                      {/* FB-37: these labels promised a bare date, but insertStamp
+                          always appended the time (lib/quire/text.ts). Say what it
+                          writes. Each label keeps its old wording as a prefix so the
+                          name selectors in the Playwright scripts still match. */}
+                      <button type="button" className="menu-item" role="menuitem" onClick={() => actions.date("local")}>
+                        Local format (with time)
+                      </button>
+                      <button type="button" className="menu-item" role="menuitem" onClick={() => actions.date("eu")}>
+                        European (DD/MM/YYYY) + time
+                      </button>
+                      <button type="button" className="menu-item" role="menuitem" onClick={() => actions.date("iso")}>
+                        ISO (YYYY-MM-DD) + time
+                      </button>
+                    </>
+                  }
+                />
+              </div>
+            </div>
+            <div className="sheet-actions">
             <Keep label={`Save (.${saveExt})`} title={`Save (.${saveExt}) (Ctrl+S)`} onPress={() => actions.save()}>
               <Save />
             </Keep>
@@ -620,12 +644,12 @@ export function Sheet({
               items={
                 <>
                   {saveExts.map((ext) => (
-                    <button key={ext} type="button" className="menu-item" onClick={() => actions.save(ext)}>
+                    <button key={ext} type="button" className="menu-item" role="menuitem" onClick={() => actions.save(ext)}>
                       Save as .{ext}
                     </button>
                   ))}
                   <div className="menu-sep" role="separator" />
-                  <p className="menu-heading">Encoding</p>
+                  <p className="menu-heading" role="presentation">Encoding</p>
                   {ENCODINGS.map(([id, label]) => {
                     const on = session.encoding() === id;
                     return (
@@ -638,12 +662,12 @@ export function Sheet({
                         onClick={() => actions.encoding(id)}
                       >
                         {label}
-                        {on ? " ✓" : ""}
+                        <Tick on={on} />
                       </button>
                     );
                   })}
                   <div className="menu-sep" role="separator" />
-                  <p className="menu-heading">Line endings</p>
+                  <p className="menu-heading" role="presentation">Line endings</p>
                   {(["lf", "crlf"] as const).map((id) => {
                     const on = session.eol() === id;
                     return (
@@ -656,21 +680,27 @@ export function Sheet({
                         onClick={() => actions.eol(id)}
                       >
                         {id === "lf" ? "Unix (LF)" : "Windows (CRLF)"}
-                        {on ? " ✓" : ""}
+                        <Tick on={on} />
                       </button>
                     );
                   })}
                   <div className="menu-sep" role="separator" />
-                  <button type="button" className="menu-item" onClick={actions.history}>
+                  <button type="button" className="menu-item" role="menuitem" onClick={actions.history}>
                     Version history…
                   </button>
                   <div className="menu-sep" role="separator" />
-                  <button type="button" className="menu-item danger" onClick={actions.close}>
+                  <button type="button" className="menu-item danger" role="menuitem" onClick={actions.close}>
                     Delete sheet…
                   </button>
                 </>
               }
             />
+            </div>
+            {find.open && (
+              <div className="sheet-find-row">
+                <FindBar find={find} />
+              </div>
+            )}
           </div>
         </div>
 

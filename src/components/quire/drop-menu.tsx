@@ -15,6 +15,18 @@ const MARGIN = 8;
 const ESTIMATE = 480;
 
 /**
+ * Rows DropMenu treats as keyboard-navigable. The app draws menu rows in three
+ * shapes — real `[role=menuitem*]` buttons, plain `.menu-item` buttons, and
+ * `.menu-swatch` colour buttons — so the selector has to cover all of them
+ * rather than assume the ARIA roles are there yet.
+ */
+const ITEM_SELECTOR =
+  '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], .menu-item, .menu-swatch';
+
+/** Native controls inside a menu (the board-order select) must keep real mouse behaviour. */
+const FORM_CONTROL = "select, input, textarea, label, option";
+
+/**
  * A trigger plus a popover.
  *
  * The popover is portalled out of the component tree and positioned against the
@@ -26,6 +38,17 @@ const ESTIMATE = 480;
  *
  * The portal target is the `.desk` element rather than `body` so the popover
  * still inherits the active skin's CSS variables (paper colour, grain, ink).
+ *
+ * Keyboard and focus (FB-38), following the W3C ARIA Authoring Practices for a
+ * menu:
+ *  - opening from the keyboard puts focus on the first enabled row;
+ *  - Up/Down rove between rows, Home/End jump, one row is tabbable at a time;
+ *  - Escape closes and returns focus to the trigger;
+ *  - Tab closes and hands focus back to the trigger instead of walking the
+ *    document (the portal is the last child of `.desk`, so a raw Tab order ran
+ *    through the header, the hidden file inputs and every modal wrapper first).
+ * Mouse clicks deliberately do *not* move focus: the popover swallows `mousedown`
+ * outside form controls, so the editor keeps its selection and the caret line.
  */
 export function DropMenu({
   label,
@@ -46,6 +69,8 @@ export function DropMenu({
   const [style, setStyle] = useState<CSSProperties>({});
   const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  /** Only a keyboard-opened menu takes focus; a mouse-opened one leaves it on the editor. */
+  const keyboardOpen = useRef(false);
 
   const place = useCallback(() => {
     const button = buttonRef.current;
@@ -85,9 +110,37 @@ export function DropMenu({
     setStyle(next);
   }, [align]);
 
+  /** Enabled, visible rows, in DOM order. */
+  const rows = useCallback(
+    () =>
+      Array.from(popoverRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []).filter(
+        // `offsetParent` is null for anything inside a `position: fixed` subtree,
+        // which a popover is — measured rects are the portable visibility test.
+        (el) => !el.hasAttribute("disabled") && el.getClientRects().length > 0,
+      ),
+    [],
+  );
+
+  /** Focus a row and make it the only tabbable one, so the menu is a single tab stop. */
+  const focusRow = useCallback(
+    (index: number) => {
+      const list = rows();
+      if (!list.length) return;
+      const clamped = Math.min(Math.max(index, 0), list.length - 1);
+      list.forEach((el, i) => {
+        el.tabIndex = i === clamped ? 0 : -1;
+      });
+      list[clamped].focus();
+    },
+    [rows],
+  );
+
   useLayoutEffect(() => {
     if (!open) return;
     place();
+    // A keyboard-opened menu owns focus from the first row; a mouse-opened one
+    // must not steal it from the editor (that is what drops the selection).
+    if (keyboardOpen.current) focusRow(0);
     const onResize = () => place();
     // Any scroll outside the menu moves the trigger away from the fixed
     // popover, so the menu closes instead of drifting. Scrolling inside the
@@ -102,7 +155,7 @@ export function DropMenu({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, place]);
+  }, [open, place, focusRow]);
 
   useEffect(() => {
     if (!open) return;
@@ -112,10 +165,11 @@ export function DropMenu({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpen(false);
-      }
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+      // Return focus to the control that opened the menu (APG: dismissal focus).
+      buttonRef.current?.focus();
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown, true);
@@ -125,10 +179,13 @@ export function DropMenu({
     };
   }, [open]);
 
+  const closeAndRestore = useCallback(() => {
+    setOpen(false);
+    keyboardOpen.current = false;
+  }, []);
+
   const host =
-    typeof document === "undefined"
-      ? null
-      : (buttonRef.current?.closest(".desk") ?? document.body);
+    typeof document === "undefined" ? null : (buttonRef.current?.closest(".desk") ?? document.body);
 
   return (
     <>
@@ -140,9 +197,33 @@ export function DropMenu({
         aria-haspopup="menu"
         aria-label={ariaLabel}
         title={title}
+        onMouseDown={(event) => {
+          // Keep the editor's selection alive when a menu is opened by mouse,
+          // the same guard `Keep` uses for the direct toolbar buttons.
+          if ((event.target as HTMLElement).closest(FORM_CONTROL)) return;
+          event.preventDefault();
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "ArrowDown" ||
+            event.key === "ArrowUp" ||
+            event.key === "Enter" ||
+            event.key === " "
+          ) {
+            keyboardOpen.current = true;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              // Arrow opens the menu and lands on a row instead of doing nothing.
+              event.preventDefault();
+              setOpen(true);
+            }
+          }
+        }}
         onClick={(event) => {
           event.stopPropagation();
-          setOpen((value) => !value);
+          setOpen((value) => {
+            if (value) keyboardOpen.current = false;
+            return !value;
+          });
         }}
       >
         {label}
@@ -155,13 +236,72 @@ export function DropMenu({
             className="popover"
             style={style}
             role="menu"
+            onMouseDown={(event) => {
+              // Clicking a row must not move focus off the editor: `execCommand`
+              // styling and the tracked selection both need the live range.
+              if ((event.target as HTMLElement).closest(FORM_CONTROL)) return;
+              event.preventDefault();
+            }}
             onClick={(event) => {
               // Menu buttons close the menu by design, but a native form control in a
               // menu (the board-order select) must stay open while it is used: the
               // click that opens the option list or picks one is not a dismissal.
               const target = event.target as HTMLElement;
-              if (target.closest("select, input, textarea, label, option")) return;
+              if (target.closest(FORM_CONTROL)) return;
+              const wasKeyboard = keyboardOpen.current;
               setOpen(false);
+              keyboardOpen.current = false;
+              if (wasKeyboard) buttonRef.current?.focus();
+            }}
+            onKeyDown={(event) => {
+              const list = rows();
+              if (!list.length) return;
+              const current = list.findIndex((el) => el === document.activeElement);
+              switch (event.key) {
+                case "ArrowDown":
+                  event.preventDefault();
+                  event.stopPropagation();
+                  focusRow(current < 0 ? 0 : (current + 1) % list.length);
+                  break;
+                case "ArrowUp":
+                  event.preventDefault();
+                  event.stopPropagation();
+                  focusRow(
+                    current < 0 ? list.length - 1 : (current - 1 + list.length) % list.length,
+                  );
+                  break;
+                case "Home":
+                  event.preventDefault();
+                  focusRow(0);
+                  break;
+                case "End":
+                  event.preventDefault();
+                  focusRow(list.length - 1);
+                  break;
+                case "Tab":
+                  // One tab stop: leaving by Tab closes the menu and hands focus
+                  // back to the trigger rather than walking the document.
+                  event.stopPropagation();
+                  closeAndRestore();
+                  buttonRef.current?.focus();
+                  break;
+                default:
+                  break;
+              }
+            }}
+            onBlur={(event) => {
+              // Dismiss when focus leaves for good. Mouse-driven dismissal is
+              // `mousedown`; this is the keyboard half, and it is also what stops
+              // two DropMenus being open at once after Enter on a second trigger.
+              const next = event.relatedTarget as Node | null;
+              if (
+                next &&
+                (popoverRef.current?.contains(next) || buttonRef.current?.contains(next))
+              ) {
+                return;
+              }
+              setOpen(false);
+              keyboardOpen.current = false;
             }}
           >
             {items}

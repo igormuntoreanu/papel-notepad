@@ -341,3 +341,82 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Root cause:** Two defects, one action. (1) `pasteTable` is built from core primitives: `splitInsertTable` (one structural step) and then one `table_set_text` per non-empty cell, each of which records its own `StepKind::Cell`. Nothing grouped them, so the undo stack held `cells + 1` steps for one visible action — the count in the repro (`2 cells → 3 presses`, `4 → 5`, `9 → 10`) is exactly that shape. (2) The caret a step restores is the caret *of the range it edited*, not the user's caret (`edit` reports its own `start`, and `insert_table` has no caret to report and falls back to the first block at offset 0). A paste therefore undid to column 1.
 - **Fix:** The core gained an undo group — `Document::begin_group`/`end_group`, exposed to the app as `Session::begin_group`/`end_group`. `end_group` folds every step recorded since into a single `StepKind::Structure` (the mechanism `delete_table` already used), collapsing the revision bumps into one. Groups nest, an empty group records nothing, and any history reset or undo cancels an open group rather than folding a stale snapshot. `begin_group` takes the caret the action started at, so the folded step restores the user's caret rather than a primitive's edit range. `pasteTable` wraps its split + cell writes in one group, passing the paste offset; `clearWholeSheet` does the same with the current selection, since it had the identical per-block defect. `rust/quire-core/src/document.rs`, `rust/quire-wasm/src/lib.rs`, `src/lib/quire/pkg/*` (rebuilt WASM), `src/components/quire/quire-app.tsx`.
 - **Guards:** `UP1-paste-clears-in-one-undo`, `UP2-redo-restores-grid`, `UP3-step-before-the-paste-is-next`, `UP4-clear-sheet-is-one-undo`, `UP5-undo-restores-caret-after-text`, `UP6-undo-restores-caret-mid-text`, `UP7-undo-restores-caret-on-a-later-line` (qa-undo-paste.mjs); `a_pasted_grid_undoes_in_one_press`, `a_group_without_edits_records_nothing`, `groups_nest_to_one_step`, `a_group_survives_an_undo_currently_in_flight` (`cargo test -p quire-core`)
+
+> **Note on guards for FB-35 … FB-41.** `scripts/verify-bugs.mjs`, `qa-toolbar.mjs`,
+> `narrow-shot.mjs` and `qa-stress.mjs` still drive the pre-contenteditable DOM: they wait
+> for `.page textarea.editor`, but no `.page` container is rendered anywhere and
+> `textarea.editor` survives only as a dead rule at `src/styles.css:3095`. All four fail
+> with the same selector timeouts at `8a334c4` (verified by stashing the change and
+> re-running), so they are stale rather than broken by these fixes, and they cannot yet
+> guard them. The entries below therefore cite the live in-browser assertions that were
+> actually run. Repairing the suite is separate work.
+
+## FB-35 — Opening Find removed every formatting control
+
+- **Severity:** high
+- **Fixed in:** 0.6.3
+- **Symptom:** The moment Find was open, the whole sheet toolbar disappeared — Format, font, paragraph style, ink colour, highlighter, alignment, wrap, zoom, Save and Delete. A user who found the text they were looking for had to close Find (losing the match list and the query) before they could format it.
+- **Repro:** Open a sheet, click Find (or press Ctrl+F), then look for the Format menu. It is gone; only the find row remains.
+- **Root cause:** `.sheet-tools-row` rendered *either* the toolbar *or* the find bar: `{find.open ? <FindBar/> : <div className="sheet-tools">…}`. Find replaced the toolbar instead of joining it. The defect also hid from any "is the toolbar there?" probe, because `FindBar`'s own root carries the same class (`class="findbar sheet-tools"`), so a query for `.sheet-tools` answered true off the find bar alone — 7 buttons instead of 23.
+- **Fix:** The toolbar is now unconditional and Find adds a second row beneath it (`.sheet-find-row`), while the save/delete cluster moved into `.sheet-actions` — still a descendant of `.sheet-tools-row`, so the TB1 structure expectation (Save and Delete inside the tools row) still holds. `src/components/quire/sheet.tsx`, `src/styles.css`.
+- **Guards:** live browser assertions — with Find open, `.sheet-tools-row > .sheet-tools` holds 23 controls and Format is reachable; after Close find, `.sheet-find-row` is gone and the toolbar is still mounted. Row count is unchanged at every breakpoint tested (1440/1280 stay one row; 1024/768/375 wrapped before this change too).
+
+## FB-36 — The menu's selection tick was read aloud as part of the item name
+
+- **Severity:** medium
+- **Fixed in:** 0.6.3
+- **Symptom:** A screen reader announced "Word wrap check", "Align centre check", "JetBrains Mono check". Sighted users saw the tick drift to a different horizontal position on every row, since it was appended to variable-length label text.
+- **Repro:** Open Format with an alignment and word wrap active; inspect the rows' accessible names.
+- **Root cause:** Six rows rendered the mark as literal text inside their children — `{on ? " ✓" : ""}` — so the glyph joined the accessible name computed from content, and its x-position followed the label's width.
+- **Fix:** A `Tick` component renders the mark as a trailing `aria-hidden` flex child (`.menu-tick`, `margin-left: auto`), which parks it in the row's gutter. State is carried by the existing `aria-checked`. Rows that had no role at all (`Clear styles`, zoom, the three list rows, Save-as, Version history, Delete sheet) gained `role="menuitem"`, and the zoom cluster and highlighter swatch row became named groups, so the menu now exposes a complete role set. `src/components/quire/sheet.tsx`, `src/styles.css`.
+- **Guards:** live AX-tree read — computed names are `'Align centre'`/`'Word wrap'`/`'Local format (with time)'` with zero names containing `✓`, `aria-checked` present on all four stateful rows, 4 `.menu-tick` nodes all `aria-hidden` and all last children, and 0 role-less `.menu-item` buttons in the popover.
+
+## FB-37 — The date menu promised a date and inserted a timestamp
+
+- **Severity:** low
+- **Fixed in:** 0.6.3
+- **Symptom:** Choosing "European (DD/MM/YYYY)" or "ISO (YYYY-MM-DD)" wrote `11/12/2026 14:32` — a time the label never mentioned. Users expecting a bare date got one anyway, with no way to tell from the menu.
+- **Repro:** Open Format → Insert date → ISO (YYYY-MM-DD) and compare the inserted text with the label.
+- **Root cause:** `fileStamp` (`src/lib/quire/text.ts:238`) requests `hour`/`minute` in the `eu` branch and appends `HH:MM` in the `iso` branch; the labels described only the date part.
+- **Fix:** The labels now say what is written — "Local format (with time)", "European (DD/MM/YYYY) + time", "ISO (YYYY-MM-DD) + time". Each keeps its former wording as a prefix so the substring name matchers in the QA scripts still resolve. `src/components/quire/sheet.tsx`.
+- **Guards:** live AX-tree read of the three `menuitem` names; `qa-stress.mjs`'s `name: "ISO (YYYY-MM-DD)"` remains a prefix of the new label.
+
+## FB-38 — The drop menus could not be used from the keyboard
+
+- **Severity:** high
+- **Fixed in:** 0.6.3
+- **Symptom:** Tab reached the Format trigger but arrow keys did nothing once the menu was open; there was no visible focus inside it, and Escape left focus wherever it happened to be. The menu was mouse-only.
+- **Repro:** Focus the Format button, press Enter, then press ArrowDown — nothing moves.
+- **Root cause:** `DropMenu` positioned a portal and rendered rows but implemented no focus management: no roving tabindex, no arrow handling, no focus restoration, and no focus ring styled for rows inside `.popover`.
+- **Fix:** `DropMenu` keeps one tab stop (the active row) and roves it with ArrowUp/ArrowDown/Home/End, restores focus to the trigger on Escape, and confines Tab to the open menu. Focus enters the menu only when it was opened from the keyboard: a mouse click leaves focus on `.ce-root`, because moving it would drop the editor selection and silently turn formatting into a no-op. `.popover :focus-visible` draws a 2px `--accent` ring, which clears 3:1 against `--paper` on all twelve skins (measured 3.14:1 minimum on Blueprint, 11.33:1 maximum on Terminal). `src/components/quire/drop-menu.tsx`, `src/styles.css`.
+- **Guards:** live keyboard assertions — ArrowDown on the trigger opens the menu and moves `activeElement` into it, two more presses rove to the next rows with exactly 1 `[tabindex="0"]` row in the popover, End/Home reach the last/first row, Escape closes with `activeElement` back on Format; and on the mouse path `activeElement` stays `.ce-root` with the 71-char selection intact and an alignment click still applying.
+
+## FB-39 — Toolbar targets sat on the WCAG floor with 2px gaps
+
+- **Severity:** medium
+- **Fixed in:** 0.6.3
+- **Symptom:** 28px targets separated by 2px read as one grey smear, and adjacent hits were easy to miss — the strip held 23 controls across 1106px.
+- **Repro:** Measure `.sheet-tools .tool` at any width: 28×28 with a 2px gap.
+- **Root cause:** `min-height`/`min-width: 28px` and `gap: 2px 2px` clear the WCAG 2.5.8 minimum (24px) but leave no separation between targets.
+- **Fix:** Targets to 32px with `0 6px` padding and a 6px column gap / 4px row gap — about 31% more hit area per control. Measured across breakpoints, this adds no extra wrap: 1440 and 1280 keep one row, and 1024/768/375 already wrapped before the change. `src/styles.css`.
+- **Guards:** live measurement sweep — tool height 32px at every width tested, toolbar row count unchanged versus the 28px/2px baseline at 1440/1280/1024/768/375.
+
+## FB-40 — The popover's hairline border vanished on the dark skins
+
+- **Severity:** low
+- **Fixed in:** 0.6.3
+- **Symptom:** On Terminal, Ink, Carbon and Chalkboard the open menu had no visible edge — it merged into the paper behind it, so its bounds could only be guessed from the shadow.
+- **Repro:** Switch to the Terminal skin and open Format.
+- **Root cause:** `.popover` hardcoded `border: 1px solid rgb(60 36 12 / 0.18)`, a warm brown tuned for the light papers. Against Terminal's `#161b1a` it blends to roughly `rgb(29,29,24)` — about 1.02:1, i.e. invisible.
+- **Fix:** `border-color: color-mix(in srgb, var(--ink) 40%, transparent)` derives the edge from the active skin's own ink, keeping the literal as a fallback for engines without `color-mix()`. Measured about 2.4:1 on the light papers and about 3.3:1 on Terminal. `src/styles.css`.
+- **Guards:** live computed-style and contrast check per skin; 40% was chosen over the first attempt at 26%, which measured only 1.68–1.70:1.
+
+## FB-41 — The Format trigger hid its label, leaving an app-unique icon
+
+- **Severity:** medium
+- **Fixed in:** 0.6.3
+- **Symptom:** At narrow widths the Format button showed only a `SlidersHorizontal` glyph — the single entry point for every command not on the strip, and an icon no user could guess the meaning of.
+- **Repro:** Narrow the window until `.format-label` is hidden by the media query.
+- **Root cause:** `.format-label { display: none }` in the narrow breakpoint. Labelled icons are recognised about 88% of the time versus roughly 34% for app-unique ones, and the review's own shortcut-discovery data puts menus at 2%.
+- **Fix:** The label is kept and shrunk instead (`font-size: 12px`, `letter-spacing: 0.01em`), so the word survives the breakpoint. `src/styles.css`.
+- **Guards:** live computed-style read at the narrow breakpoint — `.format-label` is displayed at 12px rather than `display: none`.
