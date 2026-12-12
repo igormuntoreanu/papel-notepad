@@ -1,0 +1,32 @@
+# Maintainer: Igor Muntoreanu <https://github.com/igormuntoreanu/papel-notepad>
+#
+# Build from a git checkout (the sources are the tree that contains this file):
+#
+#   sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel curl wget file openssl pkgconf nodejs npm rust zenity librsvg
+#   cd packaging/arch
+#   makepkg -si
+#
+# pkgver must match shells/tauri/src-tauri/tauri.conf.json. scripts/package-linux.test.mjs checks that.
+pkgname=papel-notepad
+pkgver=0.6.4
+pkgrel=1
+pkgdesc="A light notepad on paper"
+arch=('x86_64')
+url="https://github.com/igormuntoreanu/papel-notepad"
+license=('unknown')
+depends=('webkit2gtk-4.1' 'gtk3' 'zenity')
+makedepends=('nodejs' 'npm' 'rust' 'webkit2gtk-4.1' 'gtk3' 'curl' 'wget' 'file' 'openssl' 'pkgconf' 'librsvg')
+options=('!lto')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/../.."
+  npm ci
+  npm run tauri:build
+}
+
+package() {
+  cd "$startdir/../.."
+  node scripts/package-linux.mjs --destdir "$pkgdir"
+}

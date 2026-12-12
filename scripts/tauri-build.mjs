@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * Build V1: the static bundle, then the Tauri (WebView2) shell around it.
+ * Build V1: the static bundle, then the Tauri shell around it.
+ * Windows links WebView2; Linux links WebKitGTK 4.1. The Windows GNU-host
+ * link flags below are skipped on every other host.
  *
  * Two steps in one command so the exe can never wrap a stale bundle: the
  * shell embeds `dist-desktop/client` at compile time, which means a forgotten

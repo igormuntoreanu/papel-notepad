@@ -185,6 +185,12 @@ If port 8080 is taken, run Vite directly:
 npx vite dev --host 127.0.0.1 --port 5180
 ```
 
+### Desktop shell (Windows and Linux)
+
+The shell is `shells/tauri` (Tauri 2). Windows links WebView2 and is packed by `npm run package:v1` into a folder-portable zip. Linux links WebKitGTK 4.1 and is packed by `npm run package:linux` into `papel-<version>-linux-x64.tar.gz` plus an Arch package `papel-notepad-<version>-1-x86_64.pkg.tar.zst`. The PKGBUILD lives in `packaging/arch` and installs the same files the script stages: `/usr/bin/papel`, a desktop entry, the hicolor icon and a `.papel` mime type.
+
+State follows the binary when the folder is writable and is not a system bin directory (`data/` beside it, including the existing Windows `webview2` profile directory). `/usr/bin/papel` uses `$XDG_DATA_HOME/papel` (usually `~/.local/share/papel`). `PAPEL_DATA_DIR` overrides both. Install and build steps are in the README.
+
 ### Rebuild the WASM core (only after changing Rust)
 
 ```bash

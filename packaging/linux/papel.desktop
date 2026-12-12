@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Papel
+GenericName=Notepad
+Comment=A light notepad on paper
+Exec=papel
+Icon=papel
+Terminal=false
+Categories=Office;TextEditor;
+Keywords=notes;notepad;text;paper;
+StartupWMClass=com.papel.notepad

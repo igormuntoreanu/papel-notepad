@@ -109,9 +109,18 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           $zip = Get-ChildItem dist-portable/papel-*-portable-v1.zip | Select-Object -First 1
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $zip.FullName --title "Papel $tag (portable Windows)" --generate-notes
-          } else {
-            gh release upload $tag $zip.FullName --clobber
+          # The Linux workflow attaches its packages to the same tag and may be
+          # creating the release at the same time. The title stays neutral so
+          # whichever job creates the release, it is not labelled Windows-only.
+          $ok = $false
+          for ($i = 1; $i -le 5; $i++) {
+            gh release view $tag 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              gh release create $tag $zip.FullName --title "Papel $tag" --generate-notes
+            } else {
+              gh release upload $tag $zip.FullName --clobber
+            }
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Seconds ($i * 2)
           }
+          if (-not $ok) { throw "could not attach $($zip.Name) to release $tag" }

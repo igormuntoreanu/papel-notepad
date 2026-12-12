@@ -1,0 +1,81 @@
+name: Build Linux and Arch package
+
+# Builds the Tauri shell on Arch Linux (WebKitGTK 4.1) and produces the two
+# release files:
+#
+#   papel-<version>-linux-x64.tar.gz
+#   papel-notepad-<version>-1-x86_64.pkg.tar.zst
+#
+# A tag push (`v*`) attaches both to the GitHub release, creating the release
+# if the Windows workflow has not created it yet. A branch push uploads the
+# same files as workflow artifacts so they can be inspected without a release.
+#
+# The build runs in archlinux:base-devel rather than on ubuntu-latest so the
+# binary links against Arch's webkit2gtk-4.1, which is what `pacman -U` will
+# load. Node 24 is installed inside the container for the same reason the
+# Windows workflow pins it: `npm ci` has to agree with package-lock.json.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to upload release assets on a tag
+  actions: read
+
+concurrency:
+  group: linux-arch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build on Arch Linux
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}":/src \
+            -w /src \
+            archlinux:base-devel \
+            bash packaging/arch/container-build.sh
+
+      - name: Show what was produced
+        run: find dist-portable -maxdepth 1 -type f -printf '%p %s\n'
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: papel-linux-arch
+          path: |
+            dist-portable/papel-*-linux-x64.tar.gz
+            dist-portable/papel-notepad-*-x86_64.pkg.tar.zst
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          mapfile -t assets < <(find dist-portable -maxdepth 1 -type f \
+            \( -name 'papel-*-linux-x64.tar.gz' -o -name 'papel-notepad-*-x86_64.pkg.tar.zst' \) | sort)
+          if [ "${#assets[@]}" -ne 2 ]; then
+            echo "expected the tarball and the Arch package, found: ${assets[*]:-nothing}" >&2
+            exit 1
+          fi
+          # The Windows workflow attaches its zip to the same tag and may be
+          # creating the release at the same time. Retry the create/upload race.
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "${assets[@]}" --clobber && exit 0
+            else
+              gh release create "$tag" "${assets[@]}" --title "Papel $tag" --generate-notes && exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          echo "could not attach Linux assets to $tag" >&2
+          exit 1
