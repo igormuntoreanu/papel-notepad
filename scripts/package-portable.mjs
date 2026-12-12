@@ -19,7 +19,7 @@ import { isMainModule, projectRoot } from "./with-app-env.mjs";
 
 const VARIANTS = {
   v1: {
-    exe: "papel-shell-tauri.exe",
+    exe: "papel.exe",
     releaseDir: ["shells", "tauri", "src-tauri", "target", "release"],
     name: "Papel",
     // WebView2 resolves this sidecar relative to the executable.

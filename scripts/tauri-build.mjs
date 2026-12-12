@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Build V1: the static bundle, then the Tauri shell around it.
- * Windows links WebView2; Linux links WebKitGTK 4.1. The Windows GNU-host
- * link flags below are skipped on every other host.
+ * Windows links WebView2, Linux links WebKitGTK 4.1, and macOS uses WKWebView.
+ * The Windows GNU-host link flags below are skipped on every other host.
  *
  * Two steps in one command so the exe can never wrap a stale bundle: the
  * shell embeds `dist-desktop/client` at compile time, which means a forgotten
@@ -91,6 +91,19 @@ export function windowsGnuLinkFlags() {
   return `-Clink-self-contained=y -Clinker=${lld}`;
 }
 
+/**
+ * Arguments for `tauri build`.
+ *
+ * The default is `--no-bundle`: Windows ships a folder zip and Arch packages
+ * the binary itself. Passing `--bundles` (the macOS and Ubuntu release jobs)
+ * asks Tauri to produce those installers and must not also pass `--no-bundle`,
+ * which would discard them.
+ */
+export function tauriBuildArgs(argv) {
+  const bundle = argv.some((arg) => arg === "--bundles" || arg.startsWith("--bundles="));
+  return ["build", ...(bundle ? [] : ["--no-bundle"]), ...argv];
+}
+
 function main(argv) {
   const root = projectRoot();
   if (!existsSync(join(root, ...CLI_ENTRY))) {
@@ -118,12 +131,11 @@ function main(argv) {
     );
   }
 
-  // `--no-bundle`: V1 ships as a folder-portable zip, not an installer.
-  const result = spawnSync(
-    process.execPath,
-    [join(root, ...CLI_ENTRY), "build", "--no-bundle", ...argv],
-    { cwd: join(root, ...APP_DIR), stdio: "inherit", env },
-  );
+  const result = spawnSync(process.execPath, [join(root, ...CLI_ENTRY), ...tauriBuildArgs(argv)], {
+    cwd: join(root, ...APP_DIR),
+    stdio: "inherit",
+    env,
+  });
   if (result.error) {
     console.error("[tauri] failed to start the CLI:", result.error.message);
     process.exit(2);

@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Papel",
-  "version": "0.6.4",
+  "mainBinaryName": "papel",
+  "version": "0.6.5",
   "identifier": "com.papel.notepad",
   "build": {
     "frontendDist": "../../../dist-desktop/client"
@@ -14,6 +15,63 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": ["deb", "appimage", "app", "dmg"],
+    "publisher": "Igor Muntoreanu",
+    "homepage": "https://github.com/igormuntoreanu/papel-notepad",
+    "category": "Productivity",
+    "shortDescription": "A light notepad on paper",
+    "longDescription": "Notes are torn-paper cards on a kraft desk.",
+    "icon": [
+      "icons/icon-32.png",
+      "icons/icon-128.png",
+      "icons/icon-256.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["papel"],
+        "name": "Papel sheet",
+        "mimeType": "application/x-papel",
+        "role": "Editor",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "com.papel.notepad.sheet",
+          "conformsTo": ["public.data", "public.json"]
+        }
+      },
+      {
+        "ext": ["quire"],
+        "name": "Quire sheet",
+        "mimeType": "application/x-quire",
+        "role": "Editor",
+        "rank": "Default",
+        "exportedType": {
+          "identifier": "com.papel.notepad.quire",
+          "conformsTo": ["public.data", "public.json"]
+        }
+      }
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "zenity"],
+        "recommends": ["shared-mime-info", "desktop-file-utils"],
+        "section": "editors",
+        "priority": "optional",
+        "desktopTemplate": "../../../packaging/linux/papel.desktop.hbs",
+        "files": {
+          "usr/share/mime/packages/papel.xml": "../../../packaging/linux/papel.xml"
+        },
+        "postInstallScript": "../../../packaging/linux/deb-postinst",
+        "postRemoveScript": "../../../packaging/linux/deb-postrm"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    }
   }
 }

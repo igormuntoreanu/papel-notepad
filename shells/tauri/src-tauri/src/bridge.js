@@ -55,5 +55,12 @@
     listFiles: (dirId) => invoke("desktop_list_files", { dirId }),
     saveFile: (name, bytes, mime) =>
       invoke("desktop_save_file", { name, data: toBase64(bytes), mime }),
+    takeOpenedFiles: () => invoke("desktop_take_opened_files"),
+    readOpenedFile: async (path) => {
+      const encoded = await invoke("desktop_read_opened_file", { path });
+      if (encoded == null) return null;
+      const name = String(path).split(/[/\\]/).filter(Boolean).pop() || "sheet.papel";
+      return { name, bytes: fromBase64(encoded) };
+    },
   };
 })();

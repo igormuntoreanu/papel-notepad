@@ -1,0 +1,120 @@
+name: Build Ubuntu deb and AppImage
+
+# Builds the Tauri shell on Ubuntu 22.04, the oldest glibc Tauri 2 still links
+# against WebKitGTK 4.1, and produces:
+#
+#   papel-notepad_<version>_amd64.deb
+#   papel-<version>-linux-x64.AppImage
+#
+# The deb installs `/usr/bin/papel`. That path is a system bin, so notes go to
+# `$XDG_DATA_HOME/papel`, the same place as the Arch package. The package also
+# carries the desktop entry, the hicolor icon, and the `.papel` / `.quire`
+# mime type. `npm run package:ubuntu` checks those files are present.
+#
+# A tag push (`v*`) attaches both to the GitHub release titled `Papel <tag>`.
+# A pull request or a main push uploads them as workflow artifacts.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to upload release assets on a tag
+  actions: read
+
+concurrency:
+  group: ubuntu-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2
+
+      - name: Install npm dependencies
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+      - name: Cache cargo target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            shells/tauri/src-tauri/target
+          key: ubuntu-2204-${{ hashFiles('shells/tauri/src-tauri/Cargo.lock') }}
+          restore-keys: ubuntu-2204-
+
+      - name: Build the deb and AppImage
+        run: npm run tauri:build -- --bundles deb,appimage
+        env:
+          # appimagetool is itself an AppImage. Extract it when FUSE cannot mount.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+
+      - name: Package and verify release artifacts
+        run: npm run package:ubuntu
+
+      - name: Show what was produced
+        run: ls -lh dist-portable/papel-notepad_*_amd64.deb dist-portable/papel-*-linux-x64.AppImage
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: papel-ubuntu
+          path: |
+            dist-portable/papel-notepad_*_amd64.deb
+            dist-portable/papel-*-linux-x64.AppImage
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          mapfile -t assets < <(find dist-portable -maxdepth 1 -type f \
+            \( -name 'papel-notepad_*_amd64.deb' -o -name 'papel-*-linux-x64.AppImage' \) | sort)
+          if [ "${#assets[@]}" -ne 2 ]; then
+            echo "expected the deb and the AppImage, found: ${assets[*]:-nothing}" >&2
+            exit 1
+          fi
+          # Windows, Arch, and macOS attach to the same tag and may be
+          # creating the release at the same time. The title stays "Papel $tag".
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "${assets[@]}" --clobber && exit 0
+            else
+              gh release create "$tag" "${assets[@]}" --title "Papel $tag" --generate-notes && exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          echo "could not attach Ubuntu assets to $tag" >&2
+          exit 1

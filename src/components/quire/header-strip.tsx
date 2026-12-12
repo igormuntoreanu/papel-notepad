@@ -34,7 +34,7 @@ function WinRestoreIcon() {
 }
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { desktopBridge } from "@/lib/desktop/bridge";
+import { desktopBridge, desktopPlatform } from "@/lib/desktop/bridge";
 import { SNAP_LAYOUTS, type SnapRect } from "@/lib/desktop/snap-layouts";
 import type { Session } from "@/lib/quire/engine";
 import { tornClip } from "@/lib/quire/torn";
@@ -122,6 +122,7 @@ export function HeaderStrip({
 }) {
   const bridge = desktopBridge();
   const isDesktop = bridge !== null;
+  const platform = desktopPlatform();
 
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [maximized, setMaximized] = useState(false);
@@ -260,6 +261,7 @@ export function HeaderStrip({
       className="strip"
       data-view={view}
       data-desktop={isDesktop ? "on" : "off"}
+      data-os={platform ?? undefined}
       data-tauri-drag-region={isDesktop ? true : undefined}
     >
       <div className="strip-paper" data-tauri-drag-region={isDesktop ? true : undefined}>
@@ -485,7 +487,7 @@ export function HeaderStrip({
               </div>
             }
           />
-          {isDesktop && bridge && (
+          {isDesktop && bridge && platform !== "macos" && (
             <div className="win-controls strip-no-drag" role="group" aria-label="Window">
               <span className="win-sep" aria-hidden="true" />
               <button

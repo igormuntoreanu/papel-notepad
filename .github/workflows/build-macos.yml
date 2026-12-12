@@ -1,0 +1,106 @@
+name: Build macOS
+
+# Builds a universal macOS app (Apple Silicon and Intel in one binary) on
+# macos-latest and produces:
+#
+#   papel-<version>-macos-universal.dmg
+#   papel-<version>-macos-universal.app.tar.gz
+#
+# A tag push (`v*`) attaches both to the GitHub release titled `Papel <tag>`,
+# creating that release if the Windows or Linux jobs have not created it yet.
+# A pull request or a main push uploads the same files as workflow artifacts.
+#
+# The build is ad-hoc signed (`signingIdentity: "-"`) and not notarized.
+# Gatekeeper will refuse the first launch until the user clears quarantine.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to upload release assets on a tag
+  actions: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+      - name: Cache cargo target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            shells/tauri/src-tauri/target
+          key: macos-universal-${{ hashFiles('shells/tauri/src-tauri/Cargo.lock') }}
+          restore-keys: macos-universal-
+
+      - name: Build the universal app and disk image
+        run: npm run tauri:build -- --target universal-apple-darwin --bundles app,dmg
+
+      - name: Package release artifacts
+        run: npm run package:macos
+
+      - name: Show what was produced
+        run: ls -lh dist-portable/papel-*-macos-*
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: papel-macos-universal
+          path: |
+            dist-portable/papel-*-macos-*.dmg
+            dist-portable/papel-*-macos-*.app.tar.gz
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          # macos-latest's bash is 3.2, which has no `mapfile`.
+          assets=()
+          while IFS= read -r asset; do
+            assets+=("$asset")
+          done < <(find dist-portable -maxdepth 1 -type f \
+            \( -name 'papel-*-macos-*.dmg' -o -name 'papel-*-macos-*.app.tar.gz' \) | sort)
+          if [ "${#assets[@]}" -lt 2 ]; then
+            echo "expected a dmg and an app archive, found: ${assets[*]:-nothing}" >&2
+            exit 1
+          fi
+          # Windows, Arch, and Ubuntu attach to the same tag and may be
+          # creating the release at the same time. The title stays "Papel $tag".
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "${assets[@]}" --clobber && exit 0
+            else
+              gh release create "$tag" "${assets[@]}" --title "Papel $tag" --generate-notes && exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          echo "could not attach macOS assets to $tag" >&2
+          exit 1
