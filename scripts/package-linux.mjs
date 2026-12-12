@@ -40,7 +40,7 @@ export const ARCH_ARCH = "x86_64";
 export const ARCH_DEPENDS = ["webkit2gtk-4.1", "gtk3", "zenity"];
 export const ICON_SIZES = [16, 24, 32, 48, 64, 128, 256];
 
-const RELEASE_BINARY = ["shells", "tauri", "src-tauri", "target", "release", "papel-shell-tauri"];
+const RELEASE_BINARY = ["shells", "tauri", "src-tauri", "target", "release", "papel"];
 const DESKTOP_FILE = ["packaging", "linux", "papel.desktop"];
 const MIME_FILE = ["packaging", "linux", "papel.xml"];
 const SVG_ICON = ["public", "favicon.svg"];

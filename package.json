@@ -12,6 +12,8 @@
     "tauri:build": "node scripts/tauri-build.mjs",
     "package:v1": "node scripts/package-portable.mjs v1",
     "package:linux": "node scripts/package-linux.mjs",
+    "package:ubuntu": "node scripts/package-ubuntu.mjs",
+    "package:macos": "node scripts/package-macos.mjs",
     "smoke:desktop": "node scripts/desktop-bridge-smoke.mjs",
     "preview": "vite preview",
     "preview:restart": "node scripts/preview.mjs restart",

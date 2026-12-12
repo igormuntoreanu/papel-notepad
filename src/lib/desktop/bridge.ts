@@ -62,7 +62,18 @@ export interface DesktopBridge {
    * build writes where the user says, not into Downloads.
    */
   saveFile(name: string, bytes: Uint8Array, mime: string): Promise<boolean>;
+
+  /**
+   * Paths the OS asked this process to open (`.papel` / `.quire`), then forgotten.
+   * Present on the desktop shell. Absent in the browser.
+   */
+  takeOpenedFiles?(): Promise<string[]>;
+
+  /** Bytes of a path `takeOpenedFiles` just returned. `null` when it is gone. */
+  readOpenedFile?(path: string): Promise<{ name: string; bytes: Uint8Array } | null>;
 }
+
+export type DesktopPlatform = "macos" | "windows" | "linux";
 
 /**
  * Bump when a required method is added or its meaning changes.
@@ -73,7 +84,17 @@ export const DESKTOP_BRIDGE_VERSION = 2;
 declare global {
   interface Window {
     __PAPEL_DESKTOP__?: DesktopBridge;
+    /** Set by the desktop shell before the page runs. Absent in a browser. */
+    __PAPEL_OS__?: DesktopPlatform;
   }
+}
+
+/** The shell's host, or `null` in a browser. */
+export function desktopPlatform(): DesktopPlatform | null {
+  if (typeof window === "undefined") return null;
+  const os = window.__PAPEL_OS__;
+  if (os === "macos" || os === "windows" || os === "linux") return os;
+  return null;
 }
 
 /**

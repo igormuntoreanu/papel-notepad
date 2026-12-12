@@ -187,9 +187,9 @@ npx vite dev --host 127.0.0.1 --port 5180
 
 ### Desktop shell (Windows and Linux)
 
-The shell is `shells/tauri` (Tauri 2). Windows links WebView2 and is packed by `npm run package:v1` into a folder-portable zip. Linux links WebKitGTK 4.1 and is packed by `npm run package:linux` into `papel-<version>-linux-x64.tar.gz` plus an Arch package `papel-notepad-<version>-1-x86_64.pkg.tar.zst`. The PKGBUILD lives in `packaging/arch` and installs the same files the script stages: `/usr/bin/papel`, a desktop entry, the hicolor icon and a `.papel` mime type.
+The shell is `shells/tauri` (Tauri 2). Windows links WebView2 and is packed by `npm run package:v1` into a folder-portable zip. Linux links WebKitGTK 4.1 and is packed by `npm run package:linux` into `papel-<version>-linux-x64.tar.gz` plus an Arch package `papel-notepad-<version>-1-x86_64.pkg.tar.zst`. The PKGBUILD lives in `packaging/arch` and installs the same files the script stages: `/usr/bin/papel`, a desktop entry, the hicolor icon and a `.papel` / `.quire` mime type. Ubuntu 22.04 CI runs `npm run tauri:build -- --bundles deb,appimage` and `npm run package:ubuntu`, which publishes `papel-notepad_<version>_amd64.deb` and `papel-<version>-linux-x64.AppImage`. macOS CI builds a universal `.dmg` and a `.app.tar.gz` (`npm run package:macos`). `mainBinaryName` is `papel`, so `tauri build` renames the cargo binary before any of those packagers run.
 
-State follows the binary when the folder is writable and is not a system bin directory (`data/` beside it, including the existing Windows `webview2` profile directory). `/usr/bin/papel` uses `$XDG_DATA_HOME/papel` (usually `~/.local/share/papel`). `PAPEL_DATA_DIR` overrides both. Install and build steps are in the README.
+State follows the binary when the folder is writable and is not a system bin directory (`data/` beside it, including the existing Windows `webview2` profile directory). `/usr/bin/papel` (Arch and the deb) and an AppImage use `$XDG_DATA_HOME/papel` (usually `~/.local/share/papel`). A macOS `.app` uses `~/Library/Application Support/papel`; WKWebView keeps its profile in the WebKit data store identified for this app. `PAPEL_DATA_DIR` overrides all of them. Install and build steps are in the README.
 
 ### Rebuild the WASM core (only after changing Rust)
 
@@ -333,7 +333,7 @@ display only, and the next repaint drops it. Matching is `Session::find` for bot
 `public/favicon.svg` is the source mark (a bound notepad: cream sheet, wax-red spine,
 folded corner, torn bottom edge). `shells/tauri/src-tauri/icons/make_icon.py` is the only
 rasteriser: it draws a full-detail master for 24px and up, a simplified 16px master for the
-small icon, and writes `icon.png`, one `icon-<n>.png` per size, and `icon.ico`.
+small icon, and writes `icon.png`, one `icon-<n>.png` per size, `icon.ico`, and `icon.icns`.
 
 ### Visual QA
 

@@ -1,5 +1,5 @@
-"""Generate the Windows icon and PNG sizes from the same geometry as
-`public/favicon.svg`.
+"""Generate the Windows icon, the macOS icon, and PNG sizes from the same
+geometry as `public/favicon.svg`.
 
 The favicon is the source of truth for the mark; this script is the only
 rasteriser. Draw big and downsample for clean edges, and render a *simplified*
@@ -13,7 +13,10 @@ Writes, next to this file:
     icon.png       1024px master (full detail)
     icon-<n>.png   PNG frames at each ICO size
     icon.ico       multi-resolution Windows icon
+    icon.icns      macOS icon (PNG payloads inside the icns container)
 """
+import struct
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -86,6 +89,41 @@ def master(detail: str) -> Image.Image:
     return canvas.resize((1024, 1024), Image.LANCZOS)
 
 
+# PNG-backed icns types. 16px uses the simplified master; everything else uses
+# the full mark. The @2x types repeat a size that is already stored.
+ICNS_TYPES = [
+    (b"icp4", 16),
+    (b"icp5", 32),
+    (b"icp6", 64),
+    (b"ic07", 128),
+    (b"ic08", 256),
+    (b"ic09", 512),
+    (b"ic10", 1024),
+    (b"ic11", 32),
+    (b"ic12", 64),
+    (b"ic13", 256),
+    (b"ic14", 512),
+]
+
+
+def png_bytes(image: Image.Image, size: int) -> bytes:
+    frame = image if image.width == size else image.resize((size, size), Image.LANCZOS)
+    buf = BytesIO()
+    frame.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def write_icns(full: Image.Image, simple: Image.Image, dest: Path) -> None:
+    """Apple icon container. Modern macOS accepts PNG payloads in these chunks."""
+    sources = {16: simple}
+    chunks = []
+    for ostype, size in ICNS_TYPES:
+        data = png_bytes(sources.get(size, full), size)
+        chunks.append(ostype + struct.pack(">I", 8 + len(data)) + data)
+    body = b"".join(chunks)
+    dest.write_bytes(b"icns" + struct.pack(">I", 8 + len(body)) + body)
+
+
 def main() -> None:
     full = master("full")
     simple = master("simplified")
@@ -109,9 +147,10 @@ def main() -> None:
         sizes=[(n, n) for n in ICO_SIZES],
         append_images=ordered[1:],
     )
+    write_icns(full, simple, OUT_DIR / "icon.icns")
     print(
         f"wrote {OUT_DIR / 'icon.ico'} ({len(ICO_SIZES)} sizes), "
-        f"{len(ICO_SIZES)} PNG frames and icon.png"
+        f"{len(ICO_SIZES)} PNG frames, icon.png and icon.icns"
     )
 
 

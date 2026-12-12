@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { desktopBridge, desktopPlatform } from "@/lib/desktop/bridge";
 import { createSession, type Session } from "@/lib/quire/engine";
 import { toggleBullets } from "@/lib/quire/blocks";
 import { findInNote, type NoteHits } from "@/lib/quire/note-search";
@@ -152,6 +153,7 @@ export function QuireApp() {
   const orderRef = useRef(order);
   const activeRef = useRef(activeId);
   const selRef = useRef(sel);
+  const openExternalRef = useRef<(files: File[]) => void>(() => {});
   notesRef.current = notes;
   orderRef.current = order;
   activeRef.current = activeId;
@@ -366,6 +368,34 @@ export function QuireApp() {
     window.addEventListener("beforeunload", onLeave);
     return () => window.removeEventListener("beforeunload", onLeave);
   }, []);
+
+  useEffect(() => {
+    const bridge = desktopBridge();
+    if (!ready || !bridge?.takeOpenedFiles || !bridge.readOpenedFile) return;
+    let cancel = false;
+    const pull = () => {
+      const take = bridge.takeOpenedFiles;
+      const read = bridge.readOpenedFile;
+      if (!take || !read) return;
+      void (async () => {
+        const paths = await take();
+        if (cancel || paths.length === 0) return;
+        const files: File[] = [];
+        for (const path of paths) {
+          const opened = await read(path);
+          if (!opened) continue;
+          files.push(new File([opened.bytes as BlobPart], opened.name));
+        }
+        if (!cancel && files.length) openExternalRef.current(files);
+      })();
+    };
+    pull();
+    window.addEventListener("papel-opened-files", pull);
+    return () => {
+      cancel = true;
+      window.removeEventListener("papel-opened-files", pull);
+    };
+  }, [ready]);
 
   useEffect(() => {
     const id = window.setTimeout(() => setCardTick(tick), 500);
@@ -884,8 +914,8 @@ export function QuireApp() {
     setTick((n) => n + 1);
   }
 
-  async function openFiles(files: FileList | File[]) {
-    if (folderGate) {
+  async function openFiles(files: FileList | File[], options?: { allowWithoutFolder?: boolean }) {
+    if (folderGate && !options?.allowWithoutFolder) {
       setMessage("Choose a folder first so sheets can be saved.");
       return;
     }
@@ -940,6 +970,10 @@ export function QuireApp() {
     }
     if (first) activate(first);
   }
+
+  openExternalRef.current = (files) => {
+    void openFiles(files, { allowWithoutFolder: true });
+  };
 
   async function insertImageFile(file: File, from: "picker" | "paste" = "picker") {
     if (!session || !activeId) return;
@@ -1504,7 +1538,14 @@ export function QuireApp() {
         saveNote(activeRef.current);
         return;
       }
-      if (meta && (key === "h" || key === "g")) {
+      if (meta && key === "g") {
+        e.preventDefault();
+        openFind();
+        return;
+      }
+      if (meta && key === "h") {
+        // Cmd+H hides the app. The macOS menu owns that shortcut.
+        if (desktopPlatform() === "macos" && e.metaKey && !e.ctrlKey) return;
         e.preventDefault();
         openFind();
         return;

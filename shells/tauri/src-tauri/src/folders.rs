@@ -14,6 +14,38 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
+
+/// A native dialog parented on the Papel window, so it stays in front of the
+/// frameless (or overlay) window that opened it. macOS folder panels can also
+/// create a directory.
+fn sheet_dialog(app: &tauri::AppHandle, title: &str) -> rfd::FileDialog {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dialog = dialog.set_can_create_directories(true);
+    }
+    dialog
+}
+
+#[cfg(target_os = "macos")]
+fn macos_save_filter(dialog: rfd::FileDialog, name: &str) -> rfd::FileDialog {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .filter(|ext| !ext.is_empty())
+        .unwrap_or("papel");
+    let label = match ext {
+        "papel" => "Papel sheet",
+        "quire" => "Quire sheet",
+        "txt" => "Plain text",
+        _ => "Sheet",
+    };
+    dialog.add_filter(label, &[ext])
+}
 
 /// A directory the web app may address: stable id plus display name.
 #[derive(Clone, Serialize, Deserialize)]
@@ -115,7 +147,10 @@ fn write_bytes(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn desktop_pick_directory(folders: tauri::State<'_, Folders>) -> Option<DesktopDir> {
+pub fn desktop_pick_directory(
+    app: tauri::AppHandle,
+    folders: tauri::State<'_, Folders>,
+) -> Option<DesktopDir> {
     // `PAPEL_FOLDER` skips the native dialog. A dialog cannot be driven by an
     // automated capture, and the bridge can only be proven end-to-end (pick, list,
     // read, write) if the picker can be answered without a human.
@@ -126,7 +161,7 @@ pub fn desktop_pick_directory(folders: tauri::State<'_, Folders>) -> Option<Desk
             return Some(dir_for(&canonical));
         }
     }
-    let picked = rfd::FileDialog::new().set_title("Choose a folder for Papel").pick_folder()?;
+    let picked = sheet_dialog(&app, "Choose a folder for Papel").pick_folder()?;
     let canonical = std::fs::canonicalize(&picked).unwrap_or(picked);
     folders.allow(&canonical).ok()?;
     Some(dir_for(&canonical))
@@ -150,7 +185,9 @@ pub fn desktop_read_file(
     let dir = folders.resolve(&dir_id)?;
     let path = child(&dir, &name)?;
     match std::fs::read(&path) {
-        Ok(bytes) => Ok(Some(base64::engine::general_purpose::STANDARD.encode(bytes))),
+        Ok(bytes) => Ok(Some(
+            base64::engine::general_purpose::STANDARD.encode(bytes),
+        )),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.to_string()),
     }
@@ -197,7 +234,11 @@ pub fn desktop_list_files(
     for entry in entries.flatten() {
         // Files only: the adapter reports `kind === "file"` for everything it
         // yields, and folders are not notes.
-        if entry.file_type().map(|kind| kind.is_file()).unwrap_or(false) {
+        if entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false)
+        {
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
     }
@@ -206,12 +247,17 @@ pub fn desktop_list_files(
 }
 
 #[tauri::command]
-pub fn desktop_save_file(name: String, data: String, mime: String) -> Result<bool, String> {
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("Save sheet")
-        .set_file_name(&name)
-        .save_file()
-    else {
+pub fn desktop_save_file(
+    app: tauri::AppHandle,
+    name: String,
+    data: String,
+    mime: String,
+) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    let dialog = macos_save_filter(sheet_dialog(&app, "Save sheet").set_file_name(&name), &name);
+    #[cfg(not(target_os = "macos"))]
+    let dialog = sheet_dialog(&app, "Save sheet").set_file_name(&name);
+    let Some(path) = dialog.save_file() else {
         return Ok(false);
     };
     let bytes = base64::engine::general_purpose::STANDARD

@@ -74,6 +74,49 @@ npm run package:linux
 
 `package:linux` writes both the tarball and the `.pkg.tar.zst` under `dist-portable/`. The GitHub workflow builds those inside `archlinux:base-devel`, so the files on a release are linked against Arch's WebKitGTK.
 
+## Desktop (Ubuntu, Debian, and AppImage)
+
+A `v*` tag also publishes two files built on Ubuntu 22.04, so the binary's glibc runs on Ubuntu 22.04 and later, Debian 12, and Linux Mint:
+
+- `papel-notepad_<version>_amd64.deb` — Debian package. The command is `papel`. Notes stay in `$XDG_DATA_HOME/papel` (usually `~/.local/share/papel`), the same place as the Arch package.
+- `papel-<version>-linux-x64.AppImage` — one file. Notes stay in `$XDG_DATA_HOME/papel` as well.
+
+Install the deb with:
+
+```bash
+sudo apt install ./papel-notepad_<version>_amd64.deb
+```
+
+That pulls in `libwebkit2gtk-4.1-0`, `libgtk-3-0`, and `zenity` (the folder and save dialogs). The package registers a desktop entry, the bound-notepad icon, and the `.papel` and `.quire` types, so a file manager can open them with Papel.
+
+Run the AppImage with:
+
+```bash
+chmod +x papel-<version>-linux-x64.AppImage
+./papel-<version>-linux-x64.AppImage
+```
+
+Opening an AppImage needs FUSE: `libfuse2` on Ubuntu 22.04, `libfuse2t64` on Ubuntu 24.04. The image is built against WebKitGTK 4.1. If it reports a missing library, install `libwebkit2gtk-4.1-0` and `libgtk-3-0`.
+
+`PAPEL_DATA_DIR` overrides the data directory here too.
+
+## Desktop (macOS)
+
+A `v*` tag publishes a universal build (Apple Silicon and Intel in one app):
+
+- `papel-<version>-macos-universal.dmg` — open the disk image and drag Papel to Applications.
+- `papel-<version>-macos-universal.app.tar.gz` — the same `.app`, packed for systems that do not mount a dmg.
+
+The app is ad-hoc signed and not notarized, so Gatekeeper blocks the first launch after download. Right-click Papel, choose Open, and confirm. If macOS says the app is damaged, clear the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Papel.app
+```
+
+A `.app` keeps its notes in `~/Library/Application Support/papel`. WKWebView cannot be pointed at an arbitrary folder, so the web view profile lives in Apple's WebKit store for this app; `folders.json` and the folder allowlist stay in Application Support. `PAPEL_DATA_DIR` still overrides the data directory. Double-clicking a `.papel` or `.quire` file opens it in Papel.
+
+The window uses the macOS traffic lights. Cmd+C, Cmd+V, Cmd+Z, Cmd+A, Cmd+Q, and Cmd+H go through the menu bar, which is what WKWebView requires for those shortcuts.
+
 ## Run
 
 ```bash

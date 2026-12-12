@@ -712,6 +712,11 @@
   app-region: no-drag;
 }
 
+/* macOS draws traffic lights over the overlay title bar. Keep the brand clear of them. */
+.strip[data-os="macos"] .strip-top {
+  padding-left: 58px;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
