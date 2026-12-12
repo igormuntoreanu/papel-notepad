@@ -25,7 +25,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { isMainModule, projectRoot } from "./with-app-env.mjs";
-import { readAppVersion } from "./package-linux.mjs";
+import { readAppVersion, selectVersionArtifacts } from "./package-linux.mjs";
 
 const TARGET = ["shells", "tauri", "src-tauri", "target"];
 
@@ -128,21 +128,31 @@ function main() {
   const version = readAppVersion(root);
   const target = join(root, ...TARGET);
   const files = walkFiles(target);
-  const debs = files.filter((path) => path.endsWith(".deb") && path.includes(`${join("bundle", "deb")}`));
-  const images = files.filter(
-    (path) => path.endsWith(".AppImage") && path.includes(`${join("bundle", "appimage")}`),
-  );
-  if (debs.length !== 1) fail(`expected one .deb, found ${debs.length}: ${debs.join(", ") || "none"}`);
-  if (images.length !== 1) {
-    fail(`expected one AppImage, found ${images.length}: ${images.join(", ") || "none"}`);
+  // The cached target dir can hold the previous release's bundle, so match on the
+  // version we are shipping rather than "there should be exactly one file".
+  const debs = selectVersionArtifacts(files, version, ".deb", "deb");
+  const images = selectVersionArtifacts(files, version, ".AppImage", "appimage");
+  if (debs.current.length !== 1) {
+    fail(
+      `expected one .deb for ${version}, found ${debs.current.length}: ${debs.current.join(", ") || "none"}`,
+    );
+  }
+  if (images.current.length !== 1) {
+    fail(
+      `expected one AppImage for ${version}, found ${images.current.length}: ${images.current.join(", ") || "none"}`,
+    );
+  }
+  const stale = [...debs.stale, ...images.stale];
+  if (stale.length) {
+    console.log(`[package:ubuntu] ignoring stale artifacts from the restored cache: ${stale.join(", ")}`);
   }
 
   const outDir = join(root, "dist-portable");
   mkdirSync(outDir, { recursive: true });
   const debDest = join(outDir, debFileName(version));
   const imageDest = join(outDir, appImageFileName(version));
-  repackDeb(debs[0], debDest);
-  copyFileSync(images[0], imageDest);
+  repackDeb(debs.current[0], debDest);
+  copyFileSync(images.current[0], imageDest);
   chmodSync(imageDest, 0o755);
 
   const listing = capture("dpkg-deb", ["-c", debDest]);

@@ -14,12 +14,21 @@ function read(path) {
   return readFileSync(join(root, path), "utf8");
 }
 
-test("0.6.5 is the version in the shell, the app, and the Arch package", () => {
+test("the version is identical in every file that carries it", () => {
+  // Read from one source and compare, rather than hardcoding a literal that has
+  // to be edited at every release - a stale literal is how platforms drift apart.
+  const versionSrc = read("src/lib/version.ts");
+  const [, version] = versionSrc.match(/APP_VERSION = "([^"]+)"/) ?? [];
+  assert.ok(version, "src/lib/version.ts must declare APP_VERSION");
   const conf = JSON.parse(read("shells/tauri/src-tauri/tauri.conf.json"));
-  assert.equal(conf.version, "0.6.5");
-  assert.match(read("shells/tauri/src-tauri/Cargo.toml"), /^version = "0\.6\.5"$/m);
-  assert.match(read("src/lib/version.ts"), /APP_VERSION = "0\.6\.5"/);
-  assert.match(read("packaging/arch/PKGBUILD"), /^pkgver=0\.6\.5$/m);
+  assert.equal(conf.version, version, "tauri.conf.json");
+  assert.match(read("shells/tauri/src-tauri/Cargo.toml"), new RegExp(`^version = "${version}"$`, "m"), "Cargo.toml");
+  assert.match(
+    read("shells/tauri/src-tauri/Cargo.lock"),
+    new RegExp(`name = "papel-shell-tauri"\\nversion = "${version}"`),
+    "Cargo.lock (our crate only)",
+  );
+  assert.match(read("packaging/arch/PKGBUILD"), new RegExp(`^pkgver=${version.replace(/\./g, "\\.")}$`, "m"), "PKGBUILD");
 });
 
 test("the bundle installs as papel and claims .papel and .quire", () => {

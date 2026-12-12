@@ -18,7 +18,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, copyFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isMainModule, projectRoot } from "./with-app-env.mjs";
-import { readAppVersion } from "./package-linux.mjs";
+import { readAppVersion, selectVersionArtifacts } from "./package-linux.mjs";
 
 const TARGET = ["shells", "tauri", "src-tauri", "target"];
 
@@ -81,14 +81,22 @@ function main() {
   const root = projectRoot();
   const version = readAppVersion(root);
   const found = findMacBundles(join(root, ...TARGET));
-  if (found.dmgs.length === 0) fail("no .dmg under target — build with --bundles app,dmg first.");
+  // A restored cache can carry the previous release's dmg; it must never be
+  // copied out under the new version's file name.
+  const dmgs = selectVersionArtifacts(found.dmgs, version, ".dmg", "dmg");
+  if (dmgs.stale.length) {
+    console.log(`[package:macos] ignoring stale dmgs: ${dmgs.stale.join(", ")}`);
+  }
+  if (dmgs.current.length === 0) {
+    fail(`no .dmg for ${version} under target — build with --bundles app,dmg first.`);
+  }
   if (found.apps.length === 0) fail("no .app under target — build with --bundles app,dmg first.");
 
   const outDir = join(root, "dist-portable");
   mkdirSync(outDir, { recursive: true });
   const written = [];
 
-  for (const dmg of found.dmgs) {
+  for (const dmg of dmgs.current) {
     const arch = archFromBundleName(dmg);
     const dest = join(outDir, macosDmgName(version, arch));
     copyFileSync(dmg, dest);
