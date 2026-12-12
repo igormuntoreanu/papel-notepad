@@ -69,7 +69,10 @@ export function debProblems(listing, control) {
   if (!/usr\/share\/icons\/hicolor\/\d+x\d+\/apps\/papel\.png/.test(listing)) {
     problems.push("missing hicolor icon");
   }
-  if (!/^Package: papel-notepad$/m.test(control)) problems.push("Package is not papel-notepad");
+  // `dpkg-deb -I` indents each control field. The file on disk does not.
+  if (!/^\s*Package:\s*papel-notepad\s*$/m.test(control)) {
+    problems.push("Package is not papel-notepad");
+  }
   if (!/libwebkit2gtk-4\.1-0/.test(control)) problems.push("missing libwebkit2gtk-4.1-0");
   if (!/libgtk-3-0/.test(control)) problems.push("missing libgtk-3-0");
   if (!/\bzenity\b/.test(control)) problems.push("missing zenity");

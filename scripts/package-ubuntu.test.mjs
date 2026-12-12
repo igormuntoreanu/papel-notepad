@@ -32,6 +32,11 @@ test("a complete deb listing passes and a thin one does not", () => {
     "",
   ].join("\n");
   assert.deepEqual(debProblems(listing, control), []);
+  const indented = control
+    .split("\n")
+    .map((line) => (line ? ` ${line}` : line))
+    .join("\n");
+  assert.deepEqual(debProblems(listing, indented), [], "dpkg-deb -I indents control fields");
   assert.ok(debProblems(listing, "Package: papel\nDepends: libgtk-3-0\n").length > 0);
   assert.ok(debProblems("-rwxr-xr-x ./usr/bin/papel\n", control).includes("missing usr/share/applications/Papel.desktop"));
 });
