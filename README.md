@@ -31,6 +31,49 @@ npm run package:v1        # dist-portable/papel-<version>-portable-v1.zip
 
 The Electron and Rust/egui experiments are retired for now and are not part of the build path;
 their sources are not tracked in this repository.
+
+## Desktop (Linux and Arch Linux)
+
+The Linux build is the same Tauri 2 shell, using WebKitGTK 4.1 instead of WebView2. A `v*` tag
+publishes two files next to the Windows zip:
+
+- `papel-<version>-linux-x64.tar.gz` — unpack and run `./papel`. Notes stay in `data/` beside the binary.
+- `papel-notepad-<version>-1-x86_64.pkg.tar.zst` — Arch package. The command is `papel`, and notes stay in `$XDG_DATA_HOME/papel` (usually `~/.local/share/papel`).
+
+Install the Arch package with:
+
+```bash
+sudo pacman -U papel-notepad-<version>-1-x86_64.pkg.tar.zst
+```
+
+That pulls in `webkit2gtk-4.1`, `gtk3` and `zenity` (the folder and save dialogs). When an XDG desktop portal is installed, Papel uses it first and falls back to zenity.
+
+`PAPEL_DATA_DIR` overrides the data directory on every platform.
+
+### Build on Arch
+
+From a git checkout, with the Tauri prerequisites installed:
+
+```bash
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel curl wget file openssl pkgconf nodejs npm rust zenity librsvg
+cd packaging/arch
+makepkg -si
+```
+
+`pkgver` in `packaging/arch/PKGBUILD` matches `shells/tauri/src-tauri/tauri.conf.json`.
+
+### Build the Linux artifacts on any distro
+
+WebKitGTK 4.1 development files, GTK 3, a C compiler, pkg-config, Node and Rust are required. Then:
+
+```bash
+npm ci
+npm run tauri:build
+npm run package:linux
+```
+
+`package:linux` writes both the tarball and the `.pkg.tar.zst` under `dist-portable/`. The GitHub workflow builds those inside `archlinux:base-devel`, so the files on a release are linked against Arch's WebKitGTK.
+
 ## Run
 
 ```bash

@@ -11,10 +11,10 @@ Handover pack for people and AI agents picking up Papel.
 ## Quick facts
 
 - **Product**: Papel, a light notepad that looks like paper. English UI.
-- **Platform today**: web browser plus the Windows desktop build (Tauri 2 / WebView2, folder-portable zip).
+- **Platform today**: web browser, the Windows desktop build (Tauri 2 / WebView2, folder-portable zip), and the Linux desktop build (Tauri 2 / WebKitGTK 4.1, portable tarball and an Arch `pacman` package).
 - **Former name**: Quire. Code identifiers (`QuireApp`, `quire-core`, `quire-wasm`, `src/lib/quire`) still use the old name. `.quire` files still open.
 - **Repository**: `github.com/igormuntoreanu/papel-notepad` (public).
-- **State as of 0.6.3**: released on `main`. The sheet toolbar now stays available while Find is open (Find adds a row instead of replacing it), the Format and Save menus are keyboard-operable — arrow keys, Home/End, Escape back to the trigger — with selection ticks kept out of the accessible names, toolbar targets are 32px with 6px gaps, the popover edge is derived from the active skin's ink, the Format label survives the narrow breakpoint, and the date menu says it inserts a time. Twelve paper skins, a quieter toolbar with Format and Save menus, tickable checklists, first-line titles, card tabs/pins, a Bin, and per-sheet version history.
+- **State as of 0.6.4**: adds the Linux desktop build (portable tarball and an Arch package; see the README). The 0.6.3 editor release underneath it is unchanged: the sheet toolbar stays available while Find is open (Find adds a row instead of replacing it), the Format and Save menus are keyboard-operable — arrow keys, Home/End, Escape back to the trigger — with selection ticks kept out of the accessible names, toolbar targets are 32px with 6px gaps, the popover edge is derived from the active skin's ink, the Format label survives the narrow breakpoint, and the date menu says it inserts a time. Twelve paper skins, a quieter toolbar with Format and Save menus, tickable checklists, first-line titles, card tabs/pins, a Bin, and per-sheet version history.
 
 ## Rules for an AI continuing this work
 
