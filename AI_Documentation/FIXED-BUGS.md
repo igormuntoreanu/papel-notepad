@@ -461,6 +461,16 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** rows may opt out with `data-keep-open`, handled generically in `DropMenu` rather than by special-casing a specific row class; the stepper buttons also gained the exact accessible names `Zoom in`/`Zoom out`, which is what makes the long-dead assertions in `scripts/narrow-shot.mjs` and `scripts/qa-stress.mjs` live again.
 - **Guards:** with genuine CDP input the menu stays open across three increments and the value walks 17 -> 20px (`125%`), `.ce-root` follows to `font-size: 20px`, then back to 18px on decrement.
 
+## FB-47 — A restored cargo cache made the release packager abort (or mislabel)
+
+- **Severity:** high
+- **Fixed in:** 0.7.0 (packaging scripts; the app binaries are unaffected)
+- **Symptom:** The v0.7.0 tag failed its Ubuntu job with `expected one .deb, found 2: .../Papel_0.6.5_amd64.deb, .../Papel_0.7.0_amd64.deb`, so the `.deb` and AppImage never reached the release.
+- **Repro:** Keep `shells/tauri/src-tauri/target` in `actions/cache` with `restore-keys` (as `build-ubuntu.yml` does), then run `npm run package:ubuntu` on a release tag whose version differs from the last cached build.
+- **Root cause:** the packager assumed a pristine `target/` tree and treated "the only .deb" as "the .deb I just built". The bumping release changes `Cargo.lock`, so the cache key misses and `restore-keys` pulls the previous release's bundle directory. `scripts/package-macos.mjs` had the same assumption but was worse: it names its output from the *current* version, so a stale dmg would have been published under the new file name.
+- **Fix:** one shared `selectVersionArtifacts()` in `scripts/package-linux.mjs` filters bundle files by the version in their Tauri-generated name and reports what it ignored; both packagers use it, and a build that is genuinely missing still fails loudly instead of picking the wrong file.
+- **Guards:** three new tests, including the exact v0.7.0 file list (`node --test scripts/package-ubuntu.test.mjs scripts/package-macos.test.mjs scripts/package-linux.test.mjs scripts/desktop-release.test.mjs` -> 16/16 pass). The tag job was re-run after deleting the three stale `ubuntu-2204-*` caches so v0.7.0's own assets came from a clean build tree.
+
 ## FB-46 — The selected-swatch tick was invisible on pale highlighters
 
 - **Severity:** low

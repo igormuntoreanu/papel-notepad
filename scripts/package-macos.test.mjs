@@ -4,6 +4,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { archFromBundleName, macosAppArchiveName, macosDmgName } from "./package-macos.mjs";
+import { selectVersionArtifacts } from "./package-linux.mjs";
+
+test("an older dmg left in the cache is not renamed to this version", () => {
+  const found = [
+    "shells/tauri/src-tauri/target/release/bundle/dmg/Papel_0.6.5_aarch64.dmg",
+    "shells/tauri/src-tauri/target/release/bundle/dmg/Papel_0.7.0_universal.dmg",
+  ];
+  const picked = selectVersionArtifacts(found, "0.7.0", ".dmg", "dmg");
+  assert.deepEqual(picked.current, [found[1]]);
+  assert.deepEqual(picked.stale, [found[0]]);
+  assert.equal(macosDmgName("0.7.0", archFromBundleName(picked.current[0])), "papel-0.7.0-macos-universal.dmg");
+});
 
 test("universal and single-arch release names", () => {
   assert.equal(macosDmgName("0.6.5"), "papel-0.6.5-macos-universal.dmg");

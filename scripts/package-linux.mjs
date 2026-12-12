@@ -30,7 +30,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isMainModule, projectRoot } from "./with-app-env.mjs";
 
 export const ARCH_PKG_NAME = "papel-notepad";
@@ -102,6 +102,26 @@ export function portableArchiveName(version) {
 
 export function archPackageName(version, pkgrel = ARCH_PKGREL) {
   return `${ARCH_PKG_NAME}-${version}-${pkgrel}-${ARCH_ARCH}.pkg.tar.zst`;
+}
+
+/**
+ * Pick the build artifacts that belong to the version we are shipping.
+ *
+ * CI caches `shells/tauri/src-tauri/target` with `restore-keys`, so a release run
+ * also restores the *previous* release's bundle directory. A packager that takes
+ * "the only .deb in the tree" then either aborts on two files (v0.7.0 did exactly
+ * that) — or, worse, silently renames the stale artifact to the new version.
+ *
+ * Tauri writes version-stamped names (`Papel_0.7.0_amd64.deb`), so the version is
+ * the discriminator; anything else in the same bundle directory is stale.
+ */
+export function selectVersionArtifacts(files, version, extension, bundleDir) {
+  const inBundle = files.filter(
+    (path) => path.endsWith(extension) && path.includes(join("bundle", bundleDir)),
+  );
+  const current = inBundle.filter((path) => basename(path).includes(version));
+  const stale = inBundle.filter((path) => !current.includes(path));
+  return { current, stale };
 }
 
 export function readAppVersion(root) {

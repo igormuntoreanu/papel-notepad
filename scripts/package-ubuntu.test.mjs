@@ -5,6 +5,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { appImageFileName, debFileName, debProblems, repackControl } from "./package-ubuntu.mjs";
+import { selectVersionArtifacts } from "./package-linux.mjs";
+
+// The v0.7.0 CI run failed here: actions/cache restored the previous release's
+// bundle directory, so the tree held two .deb files at once.
+const CACHED_TARGET = [
+  "shells/tauri/src-tauri/target/release/bundle/deb/Papel_0.6.5_amd64.deb",
+  "shells/tauri/src-tauri/target/release/bundle/deb/Papel_0.7.0_amd64.deb",
+  "shells/tauri/src-tauri/target/release/bundle/appimage/Papel_0.6.5_amd64.AppImage",
+  "shells/tauri/src-tauri/target/release/bundle/appimage/Papel_0.7.0_amd64.AppImage",
+];
+
+test("the restored cargo cache does not shadow the release build", () => {
+  const deb = selectVersionArtifacts(CACHED_TARGET, "0.7.0", ".deb", "deb");
+  assert.deepEqual(deb.current, [CACHED_TARGET[1]]);
+  assert.deepEqual(deb.stale, [CACHED_TARGET[0]]);
+  const image = selectVersionArtifacts(CACHED_TARGET, "0.7.0", ".AppImage", "appimage");
+  assert.deepEqual(image.current, [CACHED_TARGET[3]]);
+  assert.deepEqual(image.stale, [CACHED_TARGET[2]]);
+});
+
+test("a build for another version is never packaged as this one", () => {
+  const only = ["shells/tauri/src-tauri/target/release/bundle/deb/Papel_0.6.5_amd64.deb"];
+  assert.deepEqual(selectVersionArtifacts(only, "0.7.0", ".deb", "deb").current, []);
+});
 
 test("release names match the README install commands", () => {
   assert.equal(debFileName("0.6.5"), "papel-notepad_0.6.5_amd64.deb");
