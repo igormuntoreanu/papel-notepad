@@ -57,6 +57,9 @@ export function DropMenu({
   className,
   ariaLabel,
   title,
+  popoverClass,
+  estimate,
+  disabled,
 }: {
   label: ReactNode;
   items: ReactNode;
@@ -64,6 +67,12 @@ export function DropMenu({
   className?: string;
   ariaLabel?: string;
   title?: string;
+  /** Extra class on the portalled popover, for menus that need their own size (FB-42). */
+  popoverClass?: string;
+  /** Height assumed when deciding to open upwards; pass the real measured height where it matters. */
+  estimate?: number;
+  /** A disabled trigger must not open a menu of dead rows (the toolbar chips need this). */
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [style, setStyle] = useState<CSSProperties>({});
@@ -85,7 +94,7 @@ export function DropMenu({
     const height = popoverRef.current?.offsetHeight ?? 0;
     const below = vh - rect.bottom - GAP - MARGIN;
     const above = rect.top - GAP - MARGIN;
-    const needed = height || ESTIMATE;
+    const needed = height || (estimate ?? ESTIMATE);
     const flipUp = align === "up" || align === "up-end" || (below < needed && above > below);
     const toEnd = align === "end" || align === "up-end";
 
@@ -108,7 +117,7 @@ export function DropMenu({
       next.left = Math.max(MARGIN, rect.left);
     }
     setStyle(next);
-  }, [align]);
+  }, [align, estimate]);
 
   /** Enabled, visible rows, in DOM order. */
   const rows = useCallback(
@@ -197,6 +206,7 @@ export function DropMenu({
         aria-haspopup="menu"
         aria-label={ariaLabel}
         title={title}
+        disabled={disabled}
         onMouseDown={(event) => {
           // Keep the editor's selection alive when a menu is opened by mouse,
           // the same guard `Keep` uses for the direct toolbar buttons.
@@ -233,7 +243,7 @@ export function DropMenu({
         createPortal(
           <div
             ref={popoverRef}
-            className="popover"
+            className={popoverClass ? `popover ${popoverClass}` : "popover"}
             style={style}
             role="menu"
             onMouseDown={(event) => {
@@ -248,6 +258,10 @@ export function DropMenu({
               // click that opens the option list or picks one is not a dismissal.
               const target = event.target as HTMLElement;
               if (target.closest(FORM_CONTROL)) return;
+              // FB-42: a stepper is pressed repeatedly. Closing the menu on every
+              // +/- click made "Text size" cost one menu-open per step, so the row
+              // opts out with data-keep-open and the menu stays put.
+              if (target.closest("[data-keep-open]")) return;
               const wasKeyboard = keyboardOpen.current;
               setOpen(false);
               keyboardOpen.current = false;

@@ -420,3 +420,54 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Root cause:** `.format-label { display: none }` in the narrow breakpoint. Labelled icons are recognised about 88% of the time versus roughly 34% for app-unique ones, and the review's own shortcut-discovery data puts menus at 2%.
 - **Fix:** The label is kept and shrunk instead (`font-size: 12px`, `letter-spacing: 0.01em`), so the word survives the breakpoint. `src/styles.css`.
 - **Guards:** live computed-style read at the narrow breakpoint — `.format-label` is displayed at 12px rather than `display: none`.
+
+## FB-42 — The Format menu was a 569px single column that had to scroll
+
+- **Severity:** high
+- **Fixed in:** 0.7.0
+- **Symptom:** Opening Format produced a 262px-wide, 569px-tall list that overflowed its own `max-height`, so the Sheet section at the bottom was unreachable without scrolling — and the four date rows started 10px left of every other label, so the column of text zig-zagged down the menu.
+- **Repro:** Open Format in a window shorter than about 620px and try to reach Word wrap.
+- **Root cause:** five sections stacked in one column, each row indenting by its own markup rather than a shared grid, with the leading icon taking no fixed measure.
+- **Fix:** `.format-cols` splits the menu into two columns (character + highlighter + paragraph | insert date), the Sheet settings sit full-width beneath a divider, the icon column is a fixed measure and the tick gutter is constant, so every label in a column shares one left edge. Zoom became a stepper labelled in pixels (`16 px · 100%`) instead of two unlabelled rows. `src/components/quire/sheet.tsx`, `src/styles.css`.
+- **Guards:** measured geometry at a 641x525 viewport — 496x345, `scrollHeight == clientHeight` (not scrollable), fully on screen, columns 228/242 wide and both 257 tall; label left edges via `Range.getBoundingClientRect()` = 49 in column one, 289 in column two (2px worst case, was 10px); computed accessible names from the AX tree still exclude the tick glyph; alignment confirmed on the real node (`DIV.ce-line align=center`).
+
+## FB-43 — Five bare colour dots, 23 controls, five groups
+
+- **Severity:** medium
+- **Fixed in:** 0.7.0
+- **Symptom:** The strip carried 23 controls in five groups including a row of five identically-sized dots; which colour was active was only guessable from a ring, and the ink row kept its own group so the strip wrapped to four rows at phone width.
+- **Repro:** Open a sheet at 768px and count the toolbar rows.
+- **Root cause:** the colour choices were rendered as raw `.swatch-btn` buttons with no text, and group boundaries followed implementation order rather than task order.
+- **Fix:** three groups — compose (Text), emphasise (Colour and insert), document (Document) — with `.tool-divider`s inside them. The dots became two chip pickers whose chip shows the current value (`Ink colour: Wax red`, `Highlighter colour: None`) and whose popover is the swatch grid; both chips disable when there is no selection. The now-unused `.swatch-btn` rules were deleted (0 references repo-wide).
+- **Guards:** live DOM read — 15 buttons, 3 groups (`Text=6`, `Colour and insert=5`, `Document=4`), 3 dividers, 0 `.swatch-btn`; wrap sweep at 1440/1280/1024/768/375 gives 32/32/68/68/104 versus 0.6.5's 32/32/68/104/136 (one row saved at 768 and 375, none added); keyboard battery from a closed state — ArrowDown lands on `Black ink`, one tabbable row of ten, End/Home rove, Escape restores to the trigger; picking Gold updates the chip to `Ink colour: Gold` and returns focus to the editor with the selection intact.
+
+## FB-44 — lightningcss invented a full-strength `color-mix` fallback
+
+- **Severity:** medium
+- **Fixed in:** 0.7.0
+- **Symptom:** The shipped stylesheet contained `border-color: var(--ink)` for `.popover` — a declaration nobody wrote — so on any engine without `color-mix()` the popover edge rendered at full ink strength instead of the intended 40% hairline.
+- **Repro:** `grep -o 'border-color:var(--ink)' <built css>` on any build before 0.7.0; `grep -rn 'border-color: var(--ink)' src/` returns nothing.
+- **Root cause:** when lowering an in-rule `color-mix()` declaration, lightningcss emits the pair as `@supports` plus a fallback and substitutes the custom property already present in the same declaration (`var(--ink)`) for the literal it would otherwise have to carry — inventing a fallback with different visual weight.
+- **Fix:** the fallback is a real declaration and the `color-mix()` version lives only inside an explicit `@supports (color: color-mix(in srgb, red, red))` block, so the cascade states its own intent instead of relying on the minifier's guess. `src/styles.css`.
+- **Guards:** built CSS grep — `border-color:var(--ink)` occurs **0** times (was 1) and the `@supports` hairline rule is present. Note the minifier rewrites the probe expression itself to `in lab`; the shipped fragment is what is asserted.
+
+## FB-45 — Every zoom stepper click closed the menu
+
+- **Severity:** medium
+- **Fixed in:** 0.7.0
+- **Symptom:** Setting text size from 16px to 20px cost five menu opens: the first click on `+` dismissed the popover.
+- **Repro:** Open Format, click `+` twice.
+- **Root cause:** `DropMenu` closes on any click inside the popover that is not a native form control, which is right for a one-shot command and wrong for a control pressed repeatedly. The rows were previously named `Smaller`/`Larger`, so the QA selectors for `Zoom in`/`Zoom out` never fired and the behaviour went unseen.
+- **Fix:** rows may opt out with `data-keep-open`, handled generically in `DropMenu` rather than by special-casing a specific row class; the stepper buttons also gained the exact accessible names `Zoom in`/`Zoom out`, which is what makes the long-dead assertions in `scripts/narrow-shot.mjs` and `scripts/qa-stress.mjs` live again.
+- **Guards:** with genuine CDP input the menu stays open across three increments and the value walks 17 -> 20px (`125%`), `.ce-root` follows to `font-size: 20px`, then back to 18px on decrement.
+
+## FB-46 — The selected-swatch tick was invisible on pale highlighters
+
+- **Severity:** low
+- **Fixed in:** 0.7.0
+- **Symptom:** On the Paper skin the white `✓` measured 1.5:1 against the pink highlighter and 13:1 against the dark red ink, so the same glyph was unreadable on half the palette.
+- **Repro:** Select Pink on Paper and look at the swatch.
+- **Root cause:** a single glyph colour cannot survive both a near-black and a pastel fill; no `color`/`text-shadow` combination covers the whole set.
+- **Fix:** the tick is a badge rather than a glyph — a `--ink` disc, a `--paper` glyph, and a `--paper` halo that separates it from whatever sits underneath. Badge-vs-fill contrast is then guaranteed by construction on every skin.
+- **Guards:** zoomed 3x screenshot crop of the ink row on the hardest case (the swatch whose fill *is* `--ink`) confirms the ring and check read; computed styles confirm the badge resolves to the skin tokens (`rgb(42,33,24)` / `rgb(241,229,204)` on Paper).
+
