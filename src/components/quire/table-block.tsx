@@ -89,7 +89,18 @@ export function TableBlock({
     root.querySelectorAll<HTMLTextAreaElement>("textarea.cell-input").forEach((ta, index) => {
       const cell = table.cells[index];
       if (!cell) return;
-      if (document.activeElement !== ta && ta.value !== cell.t) ta.value = cell.t;
+      // Undo, redo and replace rewrite the core while the cell can still be focused.
+      // Skipping the focused textarea left the old letters on screen; the next
+      // keystroke then wrote that stale string back and undid the undo.
+      if (ta.value !== cell.t) {
+        const start = ta.selectionStart ?? cell.t.length;
+        const end = ta.selectionEnd ?? start;
+        ta.value = cell.t;
+        if (document.activeElement === ta) {
+          const max = ta.value.length;
+          ta.setSelectionRange(Math.min(start, max), Math.min(end, max));
+        }
+      }
       paintCell(ta, cell.m);
     });
   }, [table]);

@@ -481,3 +481,83 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** the tick is a badge rather than a glyph — a `--ink` disc, a `--paper` glyph, and a `--paper` halo that separates it from whatever sits underneath. Badge-vs-fill contrast is then guaranteed by construction on every skin.
 - **Guards:** zoomed 3x screenshot crop of the ink row on the hardest case (the swatch whose fill *is* `--ink`) confirms the ring and check read; computed styles confirm the badge resolves to the skin tokens (`rgb(42,33,24)` / `rgb(241,229,204)` on Paper).
 
+## FB-48 — Ctrl+B/I/U painted native tags instead of document marks
+
+- **Severity:** high
+- **Fixed in:** 0.7.1
+- **Symptom:** Ctrl+B made the selection look bold, but Find or a repaint dropped it. The document never stored a bold mark.
+- **Repro:** Type `Hello world`, select `Hello`, press Ctrl+B.
+- **Root cause:** The window shortcut only treated `textarea.editor` as the editor. The contenteditable path let the browser insert `<b>`/`<i>`/`<u>`.
+- **Fix:** Treat `.ce-root` as the editor and read the live CE range in `liveSelection()`. `src/components/quire/quire-app.tsx`, `src/lib/quire/ce-selection.ts`.
+- **Guards:** `ctrl-b-document-mark`, `ctrl-i-document-mark` in `scripts/qa-editor-ce.mjs`.
+
+## FB-49 — Ctrl+Enter did not open a URL in the contenteditable editor
+
+- **Severity:** low
+- **Fixed in:** 0.7.1
+- **Symptom:** Ctrl+click opened a link; Ctrl+Enter did nothing.
+- **Repro:** Paste `https://example.com/app`, put the caret in the URL, press Ctrl+Enter.
+- **Root cause:** The contenteditable key handler never called `openUrl`. FB-12 only covered the retired textarea.
+- **Fix:** Ctrl+Enter on a URL calls `openUrl`. `src/components/quire/text-block-ce.tsx`.
+- **Guards:** `ctrl-enter-opens-url` in `scripts/qa-editor-ce.mjs`.
+
+## FB-50 — Ctrl+Shift+V pasted Excel as a table again
+
+- **Severity:** high
+- **Fixed in:** 0.7.1
+- **Symptom:** Ctrl+Shift+V on a clipboard that held TSV, an HTML table and a PNG inserted a table (or the picture) instead of plain text. FB-15 had fixed this on the textarea renderer.
+- **Repro:** Put TSV + HTML table + PNG on the clipboard and press Ctrl+Shift+V.
+- **Root cause:** The contenteditable paste path never received the plain-paste flag.
+- **Fix:** Ctrl+Shift+V inserts `text/plain` and returns before the table and image branches. `src/components/quire/text-block-ce.tsx`.
+- **Guards:** `ctrl-shift-v-plain` in `scripts/qa-editor-ce.mjs`.
+
+## FB-51 — Ctrl+A stayed selected, so the next Backspace wiped the sheet
+
+- **Severity:** high
+- **Fixed in:** 0.7.1
+- **Symptom:** After Ctrl+A, a click, arrow or typed character left the whole-sheet selection up. The next Backspace cleared every block.
+- **Repro:** Type `keep me`, press Ctrl+A, click the text, press Backspace.
+- **Root cause:** `onClearSelectAll` was passed into the contenteditable block and never called.
+- **Fix:** Click, input, paste and caret-moving keys clear the mode. `src/components/quire/text-block-ce.tsx`.
+- **Guards:** `click-clears-select-all`, `backspace-after-select-all-click-keeps-text` in `scripts/qa-editor-ce.mjs`.
+
+## FB-52 — Ctrl+A then Ctrl+X did not cut the sheet
+
+- **Severity:** medium
+- **Fixed in:** 0.7.1
+- **Symptom:** Whole-sheet Ctrl+C copied; Ctrl+X did nothing.
+- **Repro:** Type `cut me`, press Ctrl+A, then Ctrl+X.
+- **Root cause:** The select-all capture handler copied on Ctrl+C and ignored Ctrl+X.
+- **Fix:** Ctrl+X copies `export_text()` and clears the sheet. `src/components/quire/quire-app.tsx`.
+- **Guards:** `select-all-cut` in `scripts/qa-editor-ce.mjs`.
+
+## FB-53 — Undo in a table cell left the old letters on screen
+
+- **Severity:** high
+- **Fixed in:** 0.7.1
+- **Symptom:** Ctrl+Z in a cell undid the core, but the textarea still showed the typed text. The next keystroke wrote that stale string back.
+- **Repro:** Type `hello` in a cell, press Ctrl+Z, look at the cell.
+- **Root cause:** The layout sync skipped the focused textarea.
+- **Fix:** Always copy `cell.t` into the textarea when they differ, and restore a clamped caret. `src/components/quire/table-block.tsx`.
+- **Guards:** `cell-undo-refreshes-dom` in `scripts/qa-editor-ce.mjs`.
+
+## FB-54 — Ctrl+B did nothing in a table cell
+
+- **Severity:** medium
+- **Fixed in:** 0.7.1
+- **Symptom:** Toolbar Bold styled a cell selection; Ctrl+B did not.
+- **Repro:** Type `abcd` in a cell, select `ab`, press Ctrl+B.
+- **Root cause:** Cell textareas are `field`s, so the editor mark shortcuts never ran.
+- **Fix:** Ctrl+B/I/U and Ctrl+Shift+X in a focused cell call `toggleFlag`. `src/components/quire/quire-app.tsx`.
+- **Guards:** `cell-ctrl-b` in `scripts/qa-editor-ce.mjs`.
+
+## FB-55 — Backspace and Delete could not remove a neighbouring image or empty table
+
+- **Severity:** medium
+- **Fixed in:** 0.7.1
+- **Symptom:** Backspace at the start of the text under an image left the image. Delete at the end of the text above it did the same. The same keys did nothing beside an empty table.
+- **Repro:** Paste an image after `KEEP`, click the text below, press Home, then Backspace. Or insert a 2×2 table after `AB` and Backspace from the empty block under it.
+- **Root cause:** Each text block is its own contenteditable, so the key never reached the neighbouring block. The window handler only knew `textarea.editor`.
+- **Fix:** Backspace at offset 0 and Delete at the end of a text block remove a neighbouring image or empty table. A table that still holds text takes the caret instead of disappearing. `src/components/quire/quire-app.tsx`.
+- **Guards:** `backspace-deletes-image-above`, `delete-removes-image-below`, `backspace-removes-empty-table-above`, `delete-removes-empty-table-below`, `backspace-after-filled-table-enters-cell` in `scripts/qa-editor-ce.mjs`.
+

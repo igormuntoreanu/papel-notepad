@@ -38,6 +38,7 @@ import { Board, type CardActions } from "./board";
 import { HeaderStrip } from "./header-strip";
 import { Sheet, type FindState, type SheetActions, type StyleState } from "./sheet";
 import type { CellRange, CellTarget } from "./table-block";
+import { ceRootFrom, readCeSelection } from "@/lib/quire/ce-selection";
 import { FONT_CODES, STYLE_CODES, type BlockLook } from "@/lib/quire/typefaces";
 import { applyListStyle } from "@/lib/quire/lists";
 import type { ListKind } from "@/lib/quire/lists";
@@ -316,6 +317,15 @@ export function QuireApp() {
         const text = session ? session.export_text() : "";
         void navigator.clipboard?.writeText(text).catch(() => undefined);
         setMessage("Sheet copied");
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && (event.key === "x" || event.key === "X")) {
+        event.preventDefault();
+        event.stopPropagation();
+        const text = session ? session.export_text() : "";
+        void navigator.clipboard?.writeText(text).catch(() => undefined);
+        clearWholeSheet();
+        setMessage("Sheet cut");
         return;
       }
       if (event.key === "Delete" || event.key === "Backspace") {
@@ -1107,6 +1117,27 @@ export function QuireApp() {
     } else bump();
   }
 
+  /** Empty tables can leave on Backspace/Delete; a table with text must not vanish on one key. */
+  function tableIsEmpty(tableId: number): boolean {
+    if (!session) return false;
+    try {
+      const data = JSON.parse(session.table_json(tableId)) as { cells?: { t?: string }[] };
+      return (data.cells ?? []).every((cell) => !(cell.t ?? "").length);
+    } catch {
+      return false;
+    }
+  }
+
+  function focusTableEdge(tableId: number, edge: "first" | "last") {
+    const host = document.querySelector<HTMLElement>(`.table-block[data-block-id="${tableId}"]`);
+    const cells = host ? [...host.querySelectorAll<HTMLTextAreaElement>("textarea.cell-input")] : [];
+    const ta = edge === "first" ? cells[0] : cells[cells.length - 1];
+    if (!ta) return;
+    ta.focus();
+    const pos = edge === "last" ? ta.value.length : 0;
+    ta.setSelectionRange(pos, pos);
+  }
+
   function insertDate(style: DateStampStyle = "local") {
     if (!session) return;
     const { blockId: b, start, end } = selRef.current;
@@ -1330,6 +1361,15 @@ export function QuireApp() {
    */
   function liveSelection(): Sel {
     const el = document.activeElement;
+    const ce = ceRootFrom(el);
+    if (ce) {
+      const host = ce.closest<HTMLElement>(".block");
+      const blockId = Number(host?.dataset.blockId ?? "");
+      const range = readCeSelection(ce);
+      if (range && Number.isFinite(blockId) && range.end > range.start) {
+        return { blockId, start: range.start, end: range.end };
+      }
+    }
     if (el instanceof HTMLTextAreaElement && el.classList.contains("editor")) {
       const host = el.closest<HTMLElement>(".block");
       const blockId = Number(host?.dataset.blockId ?? "");
@@ -1343,6 +1383,13 @@ export function QuireApp() {
   /** Caret (or range) from the focused text editor, including a collapsed caret. */
   function liveCaret(): Sel {
     const el = document.activeElement;
+    const ce = ceRootFrom(el);
+    if (ce) {
+      const host = ce.closest<HTMLElement>(".block");
+      const blockId = Number(host?.dataset.blockId ?? "");
+      const range = readCeSelection(ce);
+      if (range && Number.isFinite(blockId)) return { blockId, start: range.start, end: range.end };
+    }
     if (el instanceof HTMLTextAreaElement && el.classList.contains("editor")) {
       const host = el.closest<HTMLElement>(".block");
       const blockId = Number(host?.dataset.blockId ?? "");
@@ -1356,6 +1403,7 @@ export function QuireApp() {
   /** Live cell under focus, or null when a text editor owns the caret. */
   function liveCellTarget(): CellTarget | null {
     const el = document.activeElement;
+    if (ceRootFrom(el)) return null;
     if (el instanceof HTMLTextAreaElement && el.classList.contains("editor")) return null;
     if (el instanceof HTMLTextAreaElement && el.classList.contains("cell-input")) {
       const host = el.closest<HTMLElement>(".table-block");
@@ -1500,7 +1548,8 @@ export function QuireApp() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      const inEditor = el?.tagName === "TEXTAREA" && el.classList.contains("editor");
+      const inEditor =
+        (el?.tagName === "TEXTAREA" && el.classList.contains("editor")) || !!ceRootFrom(el);
       // A table cell's textarea holds document content (its edits live in the document
       // undo stack) but is not `.editor`, so it falls into `field` below. Keep it a
       // `field` for Escape/menu purposes, yet still route Ctrl+Z / Ctrl+Y to the
@@ -1559,8 +1608,60 @@ export function QuireApp() {
         } else if (inCell && meta && (key === "y" || (key === "z" && e.shiftKey))) {
           e.preventDefault();
           doUndo(true);
+        } else if (inCell && meta && !e.altKey) {
+          const flag: FlagName | null =
+            key === "b" && !e.shiftKey
+              ? "bold"
+              : key === "i" && !e.shiftKey
+                ? "italic"
+                : key === "u" && !e.shiftKey
+                  ? "underline"
+                  : key === "x" && e.shiftKey
+                    ? "strike"
+                    : null;
+          if (flag) {
+            e.preventDefault();
+            toggleFlag(flag);
+          }
         }
         return;
+      }
+      if (inEditor && (e.key === "Backspace" || e.key === "Delete") && !meta && !e.altKey) {
+        const caret = liveCaret();
+        if (caret.start === caret.end && session) {
+          const outline = outlineOf(session);
+          const idx = outline.findIndex((item) => item.id === caret.blockId);
+          // Each text block is its own contenteditable, so Backspace at 0 and Delete
+          // at the end never see the image or table sitting next to the block.
+          if (e.key === "Backspace" && caret.start === 0) {
+            const prev = idx > 0 ? outline[idx - 1] : undefined;
+            if (prev?.kind === "image") {
+              e.preventDefault();
+              deleteImage(prev.id);
+              return;
+            }
+            if (prev?.kind === "table") {
+              e.preventDefault();
+              if (tableIsEmpty(prev.id)) deleteTable(prev.id);
+              else focusTableEdge(prev.id, "last");
+              return;
+            }
+          }
+          if (e.key === "Delete" && caret.start === session.text_of(caret.blockId).length) {
+            const next = idx >= 0 ? outline[idx + 1] : undefined;
+            if (next?.kind === "image") {
+              e.preventDefault();
+              deleteImage(next.id);
+              return;
+            }
+            if (next?.kind === "table") {
+              e.preventDefault();
+              if (tableIsEmpty(next.id)) deleteTable(next.id);
+              else focusTableEdge(next.id, "first");
+              return;
+            }
+          }
+        }
       }
       if (inEditor && meta && !e.altKey) {
         const flag: FlagName | null =
@@ -2023,7 +2124,10 @@ export function QuireApp() {
                 cellTarget={cellTarget}
                 selectAll={selectAll}
                 onSelectAll={selectWholeSheet}
-                onClearSelectAll={() => setSelectAll(false)}
+                onClearSelectAll={() => {
+                  setSelectAll(false);
+                  setMessage((current) => (current === "Whole sheet selected" ? "" : current));
+                }}
                 actions={sheetActions}
               />
             ) : (
