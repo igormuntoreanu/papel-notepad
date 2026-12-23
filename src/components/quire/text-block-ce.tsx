@@ -214,9 +214,11 @@ export function TextBlockCE({
   onPasteTable,
   selectedAll,
   onSelectAll,
+  onClearSelectAll,
   onSelection,
   onEdited,
   onImage,
+  plainPasteRef,
 }: {
   noteId: string;
   blockId: number;
@@ -234,6 +236,8 @@ export function TextBlockCE({
   selectedAll?: boolean;
   onSelectAll: () => void;
   onClearSelectAll: () => void;
+  /** Ctrl+Shift+V: insert `text/plain` and ignore tables, HTML marks and bitmaps. */
+  plainPasteRef?: MutableRefObject<boolean>;
   onSelection: (start: number, end: number) => void;
   onEdited: () => void;
   onImage: (file: File) => void;
@@ -251,6 +255,8 @@ export function TextBlockCE({
   /** Alt+drag column selection; while set, this block lays out unwrapped. */
   const [box, setBox] = useState<Box | null>(null);
   const drag = useRef<Box | null>(null);
+  const localPlainPaste = useRef(false);
+  const plainPaste = plainPasteRef ?? localPlainPaste;
 
   // Ctrl/Cmd-hover over a URL: hand pointer + the URL as a tooltip. `prev.current` is this
   // block's text, kept current by every edit path, so the hit test never crosses into WASM.
@@ -526,6 +532,7 @@ export function TextBlockCE({
   function onInput(e: FormEvent<HTMLDivElement>) {
     const native = e.nativeEvent as InputEvent;
     if (native.isComposing) return;
+    if (selectedAll) onClearSelectAll();
     commit(native.inputType, native.data);
   }
 
@@ -547,6 +554,38 @@ export function TextBlockCE({
       e.preventDefault();
       onSelectAll();
       return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "v" || e.key === "V")) {
+      plainPaste.current = true;
+    }
+    // Whole-sheet select is a mode, not a native range. Any caret move or typed
+    // character has to leave it, otherwise the next Backspace clears the sheet.
+    if (selectedAll) {
+      const key = e.key;
+      const meta = e.ctrlKey || e.metaKey;
+      const keep =
+        key === "Control" ||
+        key === "Meta" ||
+        key === "Shift" ||
+        key === "Alt" ||
+        key === "Escape" ||
+        key === "Delete" ||
+        key === "Backspace" ||
+        (meta && (key === "c" || key === "C" || key === "x" || key === "X" || key === "a" || key === "A")) ||
+        (meta && !e.altKey && ["b", "i", "u", "B", "I", "U"].includes(key)) ||
+        (meta && e.shiftKey && (key === "x" || key === "X" || key === "z" || key === "Z"));
+      if (!keep) onClearSelectAll();
+    }
+    // Ctrl+Enter opens the URL under the caret (the textarea renderer did this;
+    // the contenteditable path only handled Ctrl+click).
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      const { start } = currentSel();
+      const url = urlAt(session.text_of(blockId), start);
+      if (url) {
+        e.preventDefault();
+        openUrl(url);
+        return;
+      }
     }
     // Enter continues a bullet/numbered list at the caret. The insert is localized (so the
     // new line inherits the caret line's align via the core rule); the renumber is a
@@ -653,8 +692,23 @@ export function TextBlockCE({
   function onPaste(e: ClipboardEvent<HTMLDivElement>) {
     const data = e.clipboardData;
     if (!data) return;
+    onClearSelectAll();
     const plain = data.getData("text/plain");
     const html = data.getData("text/html");
+    const forcePlain = plainPaste.current;
+    plainPaste.current = false;
+    if (forcePlain) {
+      e.preventDefault();
+      const { start, end } = editRange();
+      session.edit(blockId, start, end, plain, false);
+      prev.current = session.text_of(blockId);
+      renderedMarks.current = session.marks(blockId).join(",");
+      const caret = start + plain.length;
+      renderLines(caret, caret);
+      report();
+      onEdited();
+      return;
+    }
 
     // Excel/Sheets put a grid (TSV) and often a bitmap on the clipboard: prefer a table.
     if (plain) {
@@ -732,7 +786,7 @@ export function TextBlockCE({
     // Plain text (possibly multi-line): insert via the core and rebuild from it.
     if (plain != null) {
       e.preventDefault();
-      const { start, end } = currentSel();
+      const { start, end } = editRange();
       session.edit(blockId, start, end, plain, false);
       prev.current = session.text_of(blockId);
       renderedMarks.current = session.marks(blockId).join(",");
@@ -804,6 +858,7 @@ export function TextBlockCE({
   }
 
   function onMouseDown(e: MouseEvent<HTMLDivElement>) {
+    if (selectedAll) onClearSelectAll();
     if (!e.altKey && (e.target as HTMLElement).closest(".check-box")) {
       e.preventDefault();
       toggleCheckBox((e.target as HTMLElement).closest(".check-box")!);
