@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { desktopBridge, desktopPlatform } from "@/lib/desktop/bridge";
 import { createSession, type Session } from "@/lib/quire/engine";
 import { toggleBullets } from "@/lib/quire/blocks";
@@ -39,6 +39,7 @@ import { HeaderStrip } from "./header-strip";
 import { Sheet, type FindState, type SheetActions, type StyleState } from "./sheet";
 import type { CellRange, CellTarget } from "./table-block";
 import { ceRootFrom, readCeSelection } from "@/lib/quire/ce-selection";
+import { pageSheet, settlePageCaret } from "@/lib/quire/page-move";
 import { FONT_CODES, STYLE_CODES, type BlockLook } from "@/lib/quire/typefaces";
 import { applyListStyle } from "@/lib/quire/lists";
 import type { ListKind } from "@/lib/quire/lists";
@@ -142,6 +143,7 @@ export function QuireApp() {
   const [selectAll, setSelectAll] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const focusRef = useRef<Place | null>(null);
+  const pageSettleRef = useRef<{ x: number; y: number } | null>(null);
   const anchor = useRef<Place | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const backupRef = useRef<HTMLInputElement>(null);
@@ -1380,6 +1382,14 @@ export function QuireApp() {
     return selRef.current;
   }
 
+  useLayoutEffect(() => {
+    const pending = pageSettleRef.current;
+    if (!pending) return;
+    pageSettleRef.current = null;
+    settlePageCaret(pending.x, pending.y);
+    setSel(liveCaret());
+  }, [tick]);
+
   /** Caret (or range) from the focused text editor, including a collapsed caret. */
   function liveCaret(): Sel {
     const el = document.activeElement;
@@ -1597,6 +1607,30 @@ export function QuireApp() {
         if (desktopPlatform() === "macos" && e.metaKey && !e.ctrlKey) return;
         e.preventDefault();
         openFind();
+        return;
+      }
+      if ((inEditor || inCell) && (e.key === "PageDown" || e.key === "PageUp") && !e.shiftKey && !e.altKey && !meta) {
+        e.preventDefault();
+        const move = pageSheet(e.key === "PageDown" ? 1 : -1);
+        if (!move) return;
+        const { land } = move;
+        if (land.kind === "text") {
+          setCellTarget(null);
+          setSel({ blockId: land.blockId, start: land.offset, end: land.offset });
+          pageSettleRef.current = { x: move.x, y: move.y };
+          bump({ block_id: land.blockId, start: land.offset, end: land.offset });
+          return;
+        }
+        const host = document.querySelector<HTMLElement>(`.table-block[data-block-id="${land.tableId}"]`);
+        const cells = host ? [...host.querySelectorAll<HTMLTextAreaElement>("textarea.cell-input")] : [];
+        const cols = Math.max(1, host?.querySelector("table")?.rows[0]?.cells.length ?? 1);
+        const ta = cells[land.row * cols + land.col];
+        if (!ta) return;
+        ta.focus();
+        const pos = Math.min(land.offset, ta.value.length);
+        ta.setSelectionRange(pos, pos);
+        setCellTarget({ tableId: land.tableId, row: land.row, col: land.col, start: pos, end: pos });
+        settlePageCaret(move.x, move.y);
         return;
       }
       if (field) {
