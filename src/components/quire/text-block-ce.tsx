@@ -663,30 +663,6 @@ export function TextBlockCE({
       onEdited();
       return;
     }
-    // PageUp/PageDown move by a viewport of lines; scrolling lives on `.sheet`.
-    if ((e.key === "PageDown" || e.key === "PageUp") && !e.shiftKey && !e.altKey) {
-      const root = rootRef.current;
-      const sheet = root?.closest(".sheet");
-      if (root && sheet instanceof HTMLElement) {
-        e.preventDefault();
-        const style = getComputedStyle(root);
-        const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.7;
-        const pageLines = Math.max(1, Math.floor(sheet.clientHeight / lineHeight) - 1);
-        const dir = e.key === "PageDown" ? 1 : -1;
-        const text = session.text_of(blockId);
-        const lines = text.split("\n");
-        const { start } = currentSel();
-        const lineIndex = text.slice(0, start).split("\n").length - 1;
-        const col = start - (text.lastIndexOf("\n", start - 1) + 1);
-        const nextLine = Math.max(0, Math.min(lines.length - 1, lineIndex + dir * pageLines));
-        const lineStart = lines.slice(0, nextLine).reduce((n, l) => n + l.length + 1, 0);
-        const pos = lineStart + Math.min(col, (lines[nextLine] ?? "").length);
-        root.focus({ preventScroll: true });
-        setSelection(root, pos, pos);
-        sheet.scrollTop = Math.max(0, sheet.scrollTop + dir * pageLines * lineHeight);
-        report();
-      }
-    }
   }
 
   function onPaste(e: ClipboardEvent<HTMLDivElement>) {

@@ -561,3 +561,13 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** Backspace at offset 0 and Delete at the end of a text block remove a neighbouring image or empty table. A table that still holds text takes the caret instead of disappearing. `src/components/quire/quire-app.tsx`.
 - **Guards:** `backspace-deletes-image-above`, `delete-removes-image-below`, `backspace-removes-empty-table-above`, `delete-removes-empty-table-below`, `backspace-after-filled-table-enters-cell` in `scripts/qa-editor-ce.mjs`.
 
+## FB-56 — PageDown jumped by logical lines and left the caret off the page
+
+- **Severity:** high
+- **Fixed in:** 0.7.2
+- **Symptom:** With word wrap on (the default), PageDown moved about 26 logical lines. A wrapped line is several rows tall, so the caret landed below the visible sheet. PageDown also stopped at the end of the current text block and did not cross an image.
+- **Repro:** Paste 40 long wrapped lines, put the caret at the start, press PageDown. The header reads about Ln 27 and the caret is no longer on screen.
+- **Root cause:** The contenteditable handler counted logical lines and multiplied by one line-height, then clamped the move to the focused block.
+- **Fix:** PageUp and PageDown move by one visible page of `.sheet` and place the caret on the text or cell under that point. The caret is restored from that point so a wrap boundary keeps its column, then scrolled fully onto the sheet. `src/lib/quire/page-move.ts`, `src/components/quire/quire-app.tsx`.
+- **Guards:** `page-down-wrap-keeps-caret-visible`, `page-up-returns-to-start`, `page-down-crosses-image` in `scripts/qa-editor-ce.mjs`.
+

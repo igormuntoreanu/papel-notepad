@@ -353,6 +353,81 @@ check(
   },
 );
 
+await newSheet();
+const wrapped = Array.from({ length: 40 }, (_, i) => `wrap ${i + 1} ` + "word ".repeat(40));
+await page.evaluate(async (text) => navigator.clipboard.writeText(text), wrapped.join("\n"));
+await page.keyboard.press("Control+V");
+await page.waitForTimeout(400);
+await page.evaluate(() => {
+  const root = document.querySelector(".page .ce-root");
+  root.focus();
+  const first = root.querySelector(".ce-line");
+  const r = document.createRange();
+  r.setStart(first, 0);
+  r.collapse(true);
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
+  document.querySelector(".sheet").scrollTop = 0;
+});
+await page.keyboard.press("PageDown");
+await page.waitForTimeout(200);
+const pageDown = await page.evaluate(() => {
+  const sheet = document.querySelector(".sheet");
+  const sel = getSelection();
+  const rect = sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
+  const box = sheet.getBoundingClientRect();
+  const metric = document.body.innerText.match(/Ln\s+(\d+),\s+Col\s+(\d+)/);
+  return {
+    ln: Number(metric?.[1] ?? 0),
+    col: Number(metric?.[2] ?? 0),
+    scroll: sheet.scrollTop,
+    visible: !!(rect && (rect.height || rect.width) && rect.top >= box.top && rect.bottom <= box.bottom),
+    left: rect?.left ?? 0,
+    sheetLeft: box.left,
+  };
+});
+check(
+  "page-down-wrap-keeps-caret-visible",
+  pageDown.ln > 1 &&
+    pageDown.ln < 27 &&
+    pageDown.visible &&
+    pageDown.scroll > 0 &&
+    pageDown.left > pageDown.sheetLeft &&
+    pageDown.left < pageDown.sheetLeft + 80,
+  pageDown,
+);
+await page.keyboard.press("PageUp");
+await page.waitForTimeout(200);
+const pageUp = await page.evaluate(() => {
+  const sheet = document.querySelector(".sheet");
+  const sel = getSelection();
+  const rect = sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
+  const box = sheet.getBoundingClientRect();
+  return {
+    ln: Number(document.body.innerText.match(/Ln\s+(\d+)/)?.[1] ?? 0),
+    scroll: sheet.scrollTop,
+    visible: !!(rect && (rect.height || rect.width) && rect.top >= box.top && rect.bottom <= box.bottom),
+  };
+});
+check("page-up-returns-to-start", pageUp.ln === 1 && pageUp.scroll === 0 && pageUp.visible, pageUp);
+
+await newSheet();
+await page.keyboard.type("before image");
+await page.evaluate(async (png) => {
+  const bin = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([bin], { type: "image/png" }) })]);
+}, PNG);
+await page.keyboard.press("Control+V");
+await page.waitForTimeout(300);
+await page.locator(".page .ce-root").first().click();
+await page.keyboard.press("End");
+const beforeBlock = await page.evaluate(() => document.activeElement?.closest(".block")?.dataset.blockId);
+await page.keyboard.press("PageDown");
+await page.waitForTimeout(200);
+const afterBlock = await page.evaluate(() => document.activeElement?.closest(".block")?.dataset.blockId);
+check("page-down-crosses-image", !!beforeBlock && !!afterBlock && beforeBlock !== afterBlock, { beforeBlock, afterBlock });
+
 const fail = results.filter((r) => !r.ok);
 console.log(`\n${results.length - fail.length} pass / ${fail.length} fail`);
 await browser.close();
