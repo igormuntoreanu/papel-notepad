@@ -104,6 +104,11 @@ describe("lists", () => {
     const removed = applyListStyle(added.insert, 0, added.insert.length, "check");
     assert.equal(removed.insert, "one\ntwo");
     assert.equal(removed.removed, true);
+    // Toggling off a subset of lines inside a multi-paragraph note also works.
+    const mixed = "Intro paragraph\n\n[ ] alpha\n[ ] beta";
+    const subRemoved = applyListStyle(mixed, mixed.indexOf("[ ] alpha"), mixed.length, "check");
+    assert.equal(subRemoved.insert, "Intro paragraph\n\nalpha\nbeta");
+    assert.equal(subRemoved.removed, true);
     // Enter after a checked item starts a new, unchecked item.
     assert.equal(continueList("[x] done", 8)?.insert, "\n[ ] ");
     // Renumbering leaves the tick state alone.

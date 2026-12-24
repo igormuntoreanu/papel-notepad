@@ -159,8 +159,9 @@ export function applyListStyle(
   const lastLine = firstLine + text.slice(from, to).split("\n").length - 1;
   const parsed = lines.map((line, index) => (index >= firstLine && index <= lastLine ? parseListItem(line) : null));
 
+  const selectedParsed = parsed.slice(firstLine, lastLine + 1);
   const allSame =
-    parsed.every((entry) => entry !== null && entry.item.kind === kind) && parsed.some(Boolean);
+    selectedParsed.length > 0 && selectedParsed.every((entry) => entry !== null && entry.item.kind === kind);
   const rewritten = lines.map((line, index) => {
     if (index < firstLine || index > lastLine) return line;
     if (allSame) {

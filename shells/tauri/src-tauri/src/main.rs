@@ -129,6 +129,32 @@ fn desktop_init_script() -> String {
 }
 
 fn main() {
+    // WebKitGTK 2.48-2.54 hits a RELEASE_ASSERT (SIGABRT) inside
+    // AccessibilityObjectTextAtspi::textSelectionChanged when AT-SPI is active
+    // on Linux and a contenteditable editor updates or unmounts (e.g. creating
+    // a checklist and clicking Board). Unless the user explicitly opts in via
+    // PAPEL_ENABLE_A11Y=1 or sets WEBKIT_A11Y_BUS_ADDRESS, isolate WebKit's
+    // WebProcess from the AT-SPI bus so it cannot abort and freeze the window.
+    #[cfg(target_os = "linux")]
+    {
+        let allow_a11y = std::env::var("PAPEL_ENABLE_A11Y")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        if !allow_a11y && std::env::var_os("WEBKIT_A11Y_BUS_ADDRESS").is_none() {
+            std::env::set_var(
+                "WEBKIT_A11Y_BUS_ADDRESS",
+                "unix:path=/nonexistent-papel-a11y-bus",
+            );
+            std::env::set_var(
+                "AT_SPI_BUS_ADDRESS",
+                "unix:path=/nonexistent-papel-a11y-bus",
+            );
+            if std::env::var_os("NO_AT_BRIDGE").is_none() {
+                std::env::set_var("NO_AT_BRIDGE", "1");
+            }
+        }
+    }
+
     let root = data_root();
     std::fs::create_dir_all(&root).ok();
     // The folder allowlist lives in the data root so autosave survives a restart

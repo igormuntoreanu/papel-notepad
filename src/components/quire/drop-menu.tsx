@@ -210,7 +210,9 @@ export function DropMenu({
         onMouseDown={(event) => {
           // Keep the editor's selection alive when a menu is opened by mouse,
           // the same guard `Keep` uses for the direct toolbar buttons.
-          if ((event.target as HTMLElement).closest(FORM_CONTROL)) return;
+          const el =
+            event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement ?? null;
+          if (el?.closest(FORM_CONTROL)) return;
           event.preventDefault();
         }}
         onKeyDown={(event) => {
@@ -249,19 +251,22 @@ export function DropMenu({
             onMouseDown={(event) => {
               // Clicking a row must not move focus off the editor: `execCommand`
               // styling and the tracked selection both need the live range.
-              if ((event.target as HTMLElement).closest(FORM_CONTROL)) return;
+              const el =
+                event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement ?? null;
+              if (el?.closest(FORM_CONTROL)) return;
               event.preventDefault();
             }}
             onClick={(event) => {
               // Menu buttons close the menu by design, but a native form control in a
               // menu (the board-order select) must stay open while it is used: the
               // click that opens the option list or picks one is not a dismissal.
-              const target = event.target as HTMLElement;
-              if (target.closest(FORM_CONTROL)) return;
+              const target =
+                event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement ?? null;
+              if (target?.closest(FORM_CONTROL)) return;
               // FB-42: a stepper is pressed repeatedly. Closing the menu on every
               // +/- click made "Text size" cost one menu-open per step, so the row
               // opts out with data-keep-open and the menu stays put.
-              if (target.closest("[data-keep-open]")) return;
+              if (target?.closest("[data-keep-open]")) return;
               const wasKeyboard = keyboardOpen.current;
               setOpen(false);
               keyboardOpen.current = false;

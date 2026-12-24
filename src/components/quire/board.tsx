@@ -59,19 +59,31 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || compact) return;
+    let rafId: number | null = null;
     const measure = () => {
       const gap = 14;
-      setCols(Math.max(1, Math.floor((el.clientWidth + gap) / (CARD_MIN + gap))));
+      const next = Math.max(1, Math.floor((el.clientWidth + gap) / (CARD_MIN + gap)));
+      setCols((prev) => (prev === next ? prev : next));
     };
     measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [compact]);
 
   function startDrag(id: string, e: ReactPointerEvent) {
     if (!canReorder || e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button, input, .menu, a")) return;
+    const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+    if (targetEl?.closest("button, input, .menu, a")) return;
     const x0 = e.clientX;
     const y0 = e.clientY;
     moved.current = false;
@@ -91,6 +103,8 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("blur", up);
       setDragging(null);
       setDropTarget(null);
       // The click that ends a drag fires before this timeout; later clicks open cards normally.
@@ -100,6 +114,8 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("blur", up);
   }
 
   function moveFocus(fromIndex: number, delta: number) {
@@ -187,13 +203,13 @@ const NoteCard = memo(NoteCardView, (a, b) => {
     a.dropTarget === b.dropTarget &&
     a.now === b.now &&
     a.savePath === b.savePath &&
+    x.text === y.text &&
     x.preview === y.preview &&
     x.words === y.words &&
     x.lines === y.lines &&
     x.image === y.image &&
     x.images === y.images &&
-    x.dirty === y.dirty &&
-    (x.text.trim() === "") === (y.text.trim() === "")
+    x.dirty === y.dirty
   );
 });
 
@@ -327,12 +343,16 @@ function NoteCardView({
                   <Pin aria-hidden="true" />
                 </span>
               )}
-              {edited}
+              <span className="card-edited">{edited}</span>
               {shortPath && (
-                <span className="card-path" title={savePath ?? undefined}>
-                  {" · "}
-                  {shortPath}
-                </span>
+                <>
+                  <span className="card-sub-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="card-path" title={savePath ?? undefined}>
+                    {shortPath}
+                  </span>
+                </>
               )}
             </p>
           </div>

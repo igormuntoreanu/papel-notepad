@@ -690,3 +690,72 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** The palette lists every match and scrolls. Actions, templates, and papers come before sheets so commands stay reachable. `src/components/quire/command-palette.tsx`, `src/components/quire/quire-app.tsx`.
 - **Guards:** `P1` in `scripts/qa-081.mjs`.
 
+## FB-69 — Creating a checklist and clicking Board aborted `WebKitWebProcess` on Linux (`SIGABRT`)
+
+- **Severity:** critical
+- **Fixed in:** 0.8.2
+- **Symptom:** On Linux/WebKitGTK (e.g. CachyOS/KDE Plasma with AT-SPI active), creating a checklist, adding items ending in an empty `[ ] ` line, and clicking **Board** froze the window permanently with no controls responding.
+- **Repro:** Open a sheet in the Linux desktop build with AT-SPI active, insert a checklist via Lists → Checklist, type several items plus a trailing empty `[ ] ` line, then click **Board**.
+- **Root cause:** Two interacting issues confirmed via `coredumpctl` and `libwebkit2gtk-4.1.so.0` (`2.54.5-1`) disassembly: (1) WebKitGTK's AT-SPI `AccessibilityObjectTextAtspi` (`TextCaretMoved`/`TextSelectionChanged`) hits a `RELEASE_ASSERT` (`offset >= vector.size()`, `SIGABRT`) inside `RenderingUpdateRunLoopObserver` when a `contenteditable` editor with checklist pseudo-elements/trailing spaces updates or unmounts while holding focus and an active DOM Selection; (2) `toBoard()`, `activate()`, `closeNote()`, and `TextBlockCE.renderLines()` unmounted or replaced `.ce-root` DOM nodes without first releasing the active Selection and blurring `.ce-root`.
+- **Fix:** (1) In `shells/tauri/src-tauri/src/main.rs` on Linux, isolate WebKit's WebProcess from the AT-SPI bus (`WEBKIT_A11Y_BUS_ADDRESS`, `AT_SPI_BUS_ADDRESS`, `NO_AT_BRIDGE`) unless `PAPEL_ENABLE_A11Y=1` or an explicit `WEBKIT_A11Y_BUS_ADDRESS` is set; (2) in `src/components/quire/quire-app.tsx` and `src/components/quire/text-block-ce.tsx`, release any `.ce-root` Selection and blur the editor before view switches (`toBoard`, `activate`, `closeNote`), before `root.innerHTML` rewrites, and on `TextBlockCE` unmount, clamping selection offsets to `[0, text.length]`.
+- **Guards:** `BS1`, `BS2`, `BS16` in `scripts/qa-board-stress.mjs`.
+
+## FB-70 — Long card filenames overflowed out of Board cards and wrapped the timestamp
+
+- **Severity:** high
+- **Fixed in:** 0.8.2
+- **Symptom:** On Board cards with long headings/filenames (e.g. `Lorem ipsum dolor sit amet, consectetur adipiscing elit.papel`), the relative timestamp wrapped onto two lines (`"2 min\nago"`) and the filename overflowed 54–60 px past the right edge of the card.
+- **Repro:** Create a note with a 60+ character title in a linked folder and view the Board at 1280 px or 640 px.
+- **Root cause:** `<span className="card-path">` inside `<p className="card-sub">` had `display: inline`, so `overflow: hidden; text-overflow: ellipsis; white-space: nowrap;` had no effect, and `.card-sub` was not a flex row.
+- **Fix:** Made `.card-sub` a single-line flex row (`display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden;`), gave `.card-edited` and `.card-sub-sep` `flex: none`, made `.card-path` `display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;`, added `overflow: hidden` on `.card-titles`, `min-width: 0; max-width: 100%;` on `.card-wrap`, and `flex-wrap: wrap` on `.card-foot`. `src/components/quire/board.tsx`, `src/styles.css`.
+- **Guards:** `BS3`, `BS5`, `BS12`, `BS13` in `scripts/qa-board-stress.mjs`.
+
+## FB-71 — Board card Tab colour and Pin indicator did not render immediately
+
+- **Severity:** high
+- **Fixed in:** 0.8.2
+- **Symptom:** Setting a card's coloured tab or pinning a card that was already at the top did not visually appear until another unrelated change forced a re-render.
+- **Repro:** Open a card's `⋯` menu on the Board, click **Pin to top** or a tab swatch, and inspect the card immediately.
+- **Root cause:** `boardStamp` in `quire-app.tsx` hashed `title`, `edited`, and `diskName` while omitting `tab`, `pinned`, `sort`, and `tabFilter`, so `memo(BoardView)` skipped re-rendering whenever card order did not change.
+- **Fix:** Included `tab`, `pinned`, `sort`, and `tabFilter` in `boardStamp`. `src/components/quire/quire-app.tsx`.
+- **Guards:** `BS6` in `scripts/qa-board-stress.mjs`.
+
+## FB-72 — Board preferences (`tab`/`manual` sort, collapsed sidebar, templates, full zoom range) were lost on reload
+
+- **Severity:** high
+- **Fixed in:** 0.8.2
+- **Symptom:** Selecting `Tab colour` or `Manual (drag)` board order, collapsing the Focus sheet list, enabling Follow system light/dark, or saving templates reset to defaults after reloading.
+- **Repro:** Set Board order to `Manual (drag)`, collapse the Focus sidebar, save a template, wait for autosave, and reload.
+- **Root cause:** `ensureLoaded()` in `src/components/quire/store.ts` hardcoded `SORTS = ["recent", "title"]`, clamped `zoom` to `12..28` instead of `10..40`, and omitted `sideCollapsed`, `followSystemTheme`, and `templates`.
+- **Fix:** Updated `SORTS` to include all four sort modes, matched zoom clamping to `10..40`, and restored `sideCollapsed`, `followSystemTheme`, and validated `templates` in `ensureLoaded()`. `src/components/quire/store.ts`.
+- **Guards:** `BS15` in `scripts/qa-board-stress.mjs`.
+
+## FB-73 — Card checklist badges and rapid edits went stale on the Board
+
+- **Severity:** medium
+- **Fixed in:** 0.8.2
+- **Symptom:** Toggling checkboxes below line 8 or clicking **Board** immediately after editing could show stale checklist counts or preview text on the card.
+- **Repro:** Tick a checkbox past line 8 and click **Board** immediately.
+- **Root cause:** `NoteCard`'s custom `memo` comparator omitted `info.text` (so checklist toggles below the 8-line preview looked identical), `touch()` throttled `edited` updates for 15 s without invalidating `cardCache`, and `cardTick` lagged by 500 ms on immediate view switches.
+- **Fix:** Added `x.text === y.text` to `NoteCard`'s memo comparator, called `forgetCard(id)` in `touch()`, and flushed `cardTick` + `forgetCard(activeId)` in `toBoard()` and `activate()`. `src/components/quire/board.tsx`, `src/components/quire/quire-app.tsx`.
+- **Guards:** `BS1`, `BS2` in `scripts/qa-board-stress.mjs`.
+
+## FB-74 — Toggling a list/checklist off failed inside multi-paragraph notes
+
+- **Severity:** medium
+- **Fixed in:** 0.8.2
+- **Symptom:** Selecting checklist or bullet lines in a note that also contained regular prose and clicking **Lists → Checklist [ ]** failed to remove the checklist markers.
+- **Repro:** Create a note with a heading paragraph followed by `[ ] one`, place the caret on `[ ] one`, and click **Lists → Checklist [ ]**.
+- **Root cause:** `applyListStyle()` in `src/lib/quire/lists.ts` checked `parsed.every(...)` across all lines of the block (where unselected lines are `null`) instead of only `parsed.slice(firstLine, lastLine + 1)`.
+- **Fix:** Scoped `allSame` to the selected line slice. `src/lib/quire/lists.ts`, `src/lib/quire/lists.test.ts`.
+- **Guards:** `applies, continues and removes a checklist` (`npm test`); `BS4` in `scripts/qa-board-stress.mjs`.
+
+## FB-75 — Filtered Focus sidebar hid newly created sheets, manual Move skipped hidden entries, and Board drag/ResizeObserver lacked hardening
+
+- **Severity:** medium
+- **Fixed in:** 0.8.2
+- **Symptom:** Creating a new sheet while a Board tab filter was active hid the new sheet from the Focus sidebar; manual `Move earlier`/`Move later` could swap with a hidden/pinned entry instead of the visible neighbour; `BoardView`'s `ResizeObserver` updated column state synchronously; and drag listeners lacked `pointercancel`/`blur` cleanup and non-Element target guards.
+- **Fix:** Clear `tabFilter` on new/template/opened sheets and render `allVisible` in the compact Focus sidebar; move relative to the visible same-pinned partition in `moveNote()`; schedule `ResizeObserver` measurements via `requestAnimationFrame` with functional state equality; clean up drag listeners on `pointercancel` and `blur`; and guard `.closest()` against non-Element targets in `board.tsx`, `header-strip.tsx`, `drop-menu.tsx`, and `text-block-ce.tsx`.
+- **Guards:** `BS7`, `BS8`, `BS12`, `BS17` in `scripts/qa-board-stress.mjs`.
+
+

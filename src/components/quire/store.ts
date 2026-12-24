@@ -100,7 +100,7 @@ export function duplicateSession(
   return { session, looks: copied };
 }
 
-const SORTS: SortMode[] = ["recent", "title"];
+const SORTS: SortMode[] = ["recent", "title", "tab", "manual"];
 
 export async function ensureLoaded(): Promise<Loaded> {
   if (loadedCache) return loadedCache;
@@ -136,17 +136,30 @@ export async function ensureLoaded(): Promise<Loaded> {
       }
       // Sulphite is the house default for a fresh profile; a saved skin always wins.
       const skin = SKINS.some((s) => s.id === prefs?.skin) ? (prefs!.skin as SkinId) : "sulphite";
+      const savedTemplates = Array.isArray(prefs?.templates)
+        ? prefs.templates.filter(
+            (t): t is { id: string; name: string; text: string } =>
+              !!t &&
+              typeof t.id === "string" &&
+              typeof t.name === "string" &&
+              typeof t.text === "string",
+          )
+        : undefined;
       loadedCache = {
         notes,
         order,
         activeId: doc?.activeId && order.includes(doc.activeId) ? doc.activeId : (order[0] ?? null),
         prefs: {
           skin,
-          zoom: prefs?.zoom && prefs.zoom >= 12 && prefs.zoom <= 28 ? prefs.zoom : 16,
+          zoom: prefs?.zoom && prefs.zoom >= 10 && prefs.zoom <= 40 ? prefs.zoom : 16,
           autocorrect: prefs?.autocorrect ?? true,
           sort: prefs?.sort && SORTS.includes(prefs.sort) ? prefs.sort : "recent",
           lastBackup: typeof prefs?.lastBackup === "string" ? prefs.lastBackup : undefined,
           folderName: typeof prefs?.folderName === "string" ? prefs.folderName : undefined,
+          sideCollapsed: typeof prefs?.sideCollapsed === "boolean" ? prefs.sideCollapsed : undefined,
+          followSystemTheme:
+            typeof prefs?.followSystemTheme === "boolean" ? prefs.followSystemTheme : undefined,
+          templates: savedTemplates,
         },
         bin: doc?.bin ?? [],
         versions: doc?.carbon ?? {},

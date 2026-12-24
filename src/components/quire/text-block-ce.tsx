@@ -273,12 +273,15 @@ export function TextBlockCE({
   function setSelection(root: HTMLElement, start: number, end: number) {
     const sel = window.getSelection();
     if (!sel) return;
-    const a = domPosAtOffset(root, start);
+    const max = prev.current.length;
+    const clampedStart = Math.max(0, Math.min(start, max));
+    const clampedEnd = Math.max(clampedStart, Math.min(end, max));
+    const a = domPosAtOffset(root, clampedStart);
     if (!a) return;
     const range = document.createRange();
     range.setStart(a.node, a.offset);
-    if (end > start) {
-      const b = domPosAtOffset(root, end);
+    if (clampedEnd > clampedStart) {
+      const b = domPosAtOffset(root, clampedEnd);
       if (b) range.setEnd(b.node, b.offset);
       else range.collapse(true);
     } else {
@@ -372,6 +375,10 @@ export function TextBlockCE({
       lineStart = lineEnd + 1; // +1 for the "\n"
     }
     suppress.current = true;
+    const activeSel = window.getSelection();
+    if (activeSel && activeSel.rangeCount > 0 && activeSel.anchorNode && root.contains(activeSel.anchorNode)) {
+      activeSel.removeAllRanges();
+    }
     root.innerHTML = html.join("");
     suppress.current = false;
     prev.current = text;
@@ -439,7 +446,16 @@ export function TextBlockCE({
       if (root && document.activeElement === root) reportRef.current();
     };
     document.addEventListener("selectionchange", onChange);
-    return () => document.removeEventListener("selectionchange", onChange);
+    return () => {
+      document.removeEventListener("selectionchange", onChange);
+      // Release any live selection anchored inside this contenteditable before unmount
+      // so WebKitGTK's deferred AT-SPI selection observer never reads a detached node.
+      const root = rootRef.current;
+      const sel = window.getSelection();
+      if (root && sel && sel.rangeCount > 0 && sel.anchorNode && root.contains(sel.anchorNode)) {
+        sel.removeAllRanges();
+      }
+    };
   }, []);
 
   // First paint.
@@ -835,9 +851,11 @@ export function TextBlockCE({
 
   function onMouseDown(e: MouseEvent<HTMLDivElement>) {
     if (selectedAll) onClearSelectAll();
-    if (!e.altKey && (e.target as HTMLElement).closest(".check-box")) {
+    const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+    const checkEl = !e.altKey ? targetEl?.closest(".check-box") ?? null : null;
+    if (checkEl) {
       e.preventDefault();
-      toggleCheckBox((e.target as HTMLElement).closest(".check-box")!);
+      toggleCheckBox(checkEl);
       return;
     }
     if (!e.altKey) {

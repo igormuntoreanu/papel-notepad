@@ -401,7 +401,8 @@ export function HeaderStrip({
       data-tauri-drag-region={useNativeDragAttr ? true : undefined}
       onMouseDown={(event) => {
         if (!isDesktop || !bridge || event.button !== 0) return;
-        const target = event.target as HTMLElement | null;
+        const target =
+          event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement ?? null;
         if (!target || target.closest(NO_DRAG_SELECTOR)) return;
         if (event.detail === 2) {
           event.preventDefault();

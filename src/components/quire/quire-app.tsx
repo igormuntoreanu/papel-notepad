@@ -565,6 +565,7 @@ export function QuireApp() {
 
   function touch(id: string | null) {
     if (!id) return;
+    forgetCard(id);
     const at = Date.now();
     setNotes((list) => {
       const meta = list.find((n) => n.id === id);
@@ -732,6 +733,7 @@ export function QuireApp() {
           }
         }
         setBin([]);
+        setLastBinnedAt(null);
         setBinOpen(false);
         setMessage("Bin emptied");
         setTick((n) => n + 1);
@@ -788,6 +790,7 @@ export function QuireApp() {
     };
     setNotes((list) => [...list, fresh]);
     setOrder((list) => [...list, freshId]);
+    setTabFilter(null);
     activate(freshId);
     void writeNoteToFolder(fresh, freshSession).then((disk) => {
       if (disk) setDiskName(freshId, disk);
@@ -826,7 +829,23 @@ export function QuireApp() {
     });
   }
 
+  /** Release focus and selection inside the contenteditable editor before switching/unmounting. */
+  function releaseEditorSelection() {
+    const selObj = window.getSelection();
+    if (selObj && selObj.rangeCount > 0) {
+      const node = selObj.anchorNode;
+      const el = node instanceof Element ? node : node?.parentElement ?? null;
+      if (el?.closest(".ce-root")) selObj.removeAllRanges();
+    }
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && activeEl.closest(".ce-root")) {
+      activeEl.blur();
+    }
+  }
+
   function activate(id: string, caretAtEnd = false) {
+    releaseEditorSelection();
+    if (activeRef.current) forgetCard(activeRef.current);
     const s = sessions.get(id);
     setActiveId(id);
     setView("focus");
@@ -841,10 +860,14 @@ export function QuireApp() {
       setSel({ blockId, start: pos, end: pos });
       focusRef.current = { block_id: blockId, start: pos, end: pos };
     }
+    setCardTick((n) => n + 1);
     setTick((n) => n + 1);
   }
 
   function toBoard() {
+    releaseEditorSelection();
+    if (activeRef.current) forgetCard(activeRef.current);
+    setCardTick((n) => n + 1);
     setView("board");
     setFindOpen(false);
     setSelectedImage(null);
@@ -868,6 +891,7 @@ export function QuireApp() {
     const fresh = blankNote(notesRef.current.map((n) => n.title));
     setNotes((list) => [...list, fresh]);
     setOrder((list) => [...list, fresh.id]);
+    setTabFilter(null);
     activate(fresh.id);
     const s = sessions.get(fresh.id);
     if (s) {
@@ -886,6 +910,7 @@ export function QuireApp() {
     const fresh = blankNote(notesRef.current.map((n) => n.title));
     setNotes((list) => [...list, fresh]);
     insertAfter(afterId, fresh.id);
+    setTabFilter(null);
     activate(fresh.id);
     const s = sessions.get(fresh.id);
     if (s) {
@@ -953,6 +978,7 @@ export function QuireApp() {
     setNotes((list) => list.filter((item) => item.id !== id));
     setOrder(nextOrder);
     if (activeRef.current === id) {
+      releaseEditorSelection();
       if (fromFocus && neighbour) activate(neighbour);
       else {
         setActiveId(neighbour);
@@ -978,6 +1004,21 @@ export function QuireApp() {
   }
 
   function moveNote(id: string, delta: number) {
+    const byId = new Map(notesRef.current.map((n) => [n.id, n]));
+    const pinnedFlag = byId.get(id)?.pinned === true;
+    const shown = visibleBoardOrder(orderRef.current, byId, sort).filter((cid) => {
+      const m = byId.get(cid);
+      if (!m) return false;
+      if (tabFilter === "pinned") return m.pinned === true;
+      if (tabFilter) return m.tab === tabFilter;
+      return true;
+    });
+    const shownIdx = shown.indexOf(id);
+    const neighbourId = shown[shownIdx + delta];
+    if (neighbourId && (byId.get(neighbourId)?.pinned === true) === pinnedFlag) {
+      reorder(id, neighbourId);
+      return;
+    }
     setOrder((list) => {
       const from = list.indexOf(id);
       const to = Math.max(0, Math.min(list.length - 1, from + delta));
@@ -1223,6 +1264,7 @@ export function QuireApp() {
     if (!pending.length) return;
     setNotes((curr) => [...curr, ...pending]);
     setOrder((curr) => [...curr, ...pending.map((n) => n.id)]);
+    setTabFilter(null);
     for (const meta of pending) {
       const s = sessions.get(meta.id);
       if (!s) continue;
@@ -2400,11 +2442,14 @@ export function QuireApp() {
   const boardStamp = [
     cardTick,
     visible.join(","),
+    allVisible.join(","),
     view === "focus" ? activeId : "",
     skinMeta.edge,
+    sort,
+    tabFilter ?? "",
     canReorder,
     now,
-    notes.map((n) => `${n.title}:${n.edited}:${n.diskName ?? ""}`).join("|"),
+    notes.map((n) => `${n.title}:${n.edited}:${n.diskName ?? ""}:${n.tab ?? ""}:${n.pinned ? 1 : 0}`).join("|"),
     unsaved,
     folderPath ?? "",
   ].join("?");
@@ -2412,7 +2457,7 @@ export function QuireApp() {
   const board = (compact: boolean) => (
     <Board
       stamp={`${compact}?${boardStamp}`}
-      ids={visible}
+      ids={compact ? allVisible : visible}
       notes={metaById}
       info={infoFor}
       activeId={view === "focus" ? activeId : null}
@@ -2602,7 +2647,7 @@ export function QuireApp() {
           <div className={sideCollapsed ? "focus is-side-collapsed" : "focus"}>
             {!sideCollapsed && (
               <aside className="side" aria-label="Sheets">
-                {visible.length ? board(true) : <p className="side-empty">No sheet matches the filter.</p>}
+                {allVisible.length ? board(true) : <p className="side-empty">No sheets yet.</p>}
               </aside>
             )}
             {session && note ? (
