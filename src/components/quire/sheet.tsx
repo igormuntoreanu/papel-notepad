@@ -2,7 +2,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
-  ArrowLeft,
+  LayoutGrid,
   Bold,
   Eraser,
   ImagePlus,
@@ -356,8 +356,15 @@ export function Sheet({
       <div className="sheet-frame" data-edge={edge} style={torn ? { clipPath: SHEET_CLIP } : undefined}>
         <div className="sheet-strip">
           <div className="sheet-title-row">
-            <button type="button" className="tool back" onClick={actions.back} aria-label="Back to board" title="Back to board (Esc)">
-              <ArrowLeft />
+            <button
+              type="button"
+              className="tool sheet-board"
+              onClick={actions.back}
+              aria-label="Back to board"
+              title="Back to board (Esc)"
+            >
+              <LayoutGrid />
+              <span className="sheet-board-label">Board</span>
             </button>
             {renaming ? (
               <input

@@ -1960,6 +1960,18 @@
   min-width: 0;
 }
 
+.sheet-board {
+  flex: none;
+  padding: 0 8px;
+  border-color: rgb(60 36 12 / 0.18);
+  background: rgb(255 255 255 / 0.42);
+}
+
+.sheet-board-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* Row 2 of the sheet header: the whole toolbar (tools + save + delete) on its own line,
    so a variable-width Font/Style label can never shove the title around or move this
    row's wrap point. Wrap, never clip: a narrow window shows every control on extra

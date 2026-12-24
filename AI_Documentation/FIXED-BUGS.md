@@ -571,3 +571,13 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** PageUp and PageDown move by one visible page of `.sheet` and place the caret on the text or cell under that point. The caret is restored from that point so a wrap boundary keeps its column, then scrolled fully onto the sheet. `src/lib/quire/page-move.ts`, `src/components/quire/quire-app.tsx`.
 - **Guards:** `page-down-wrap-keeps-caret-visible`, `page-up-returns-to-start`, `page-down-crosses-image` in `scripts/qa-editor-ce.mjs`.
 
+## FB-57 — Closing a sheet always returned to the board
+
+- **Severity:** medium
+- **Fixed in:** 0.7.3
+- **Symptom:** Deleting the open sheet left the editor and showed the board, even when other sheets remained. The only way back to the board from a sheet was a small unlabeled arrow, while the labeled Board control sat in the window strip.
+- **Repro:** Open one of three sheets, delete it, and look at the view. The board appears instead of the next sheet.
+- **Root cause:** `closeNote` always called `toBoard()` for the active sheet, and the sheet header used an icon-only back button.
+- **Fix:** Deleting the open sheet opens the next sheet in board order, or the previous one if it was last. The board appears only when no sheets remain, or when Board, Back, or Escape is used. The sheet header now has a labeled Board button. `src/components/quire/quire-app.tsx`, `src/components/quire/sheet.tsx`, `src/lib/quire/board-order.ts`.
+- **Guards:** `close-open-sheet-opens-neighbour`, `sheet-board-button-returns-to-board`, `close-last-in-order-opens-previous`, `close-only-sheet-goes-to-board` in `scripts/qa-editor-ce.mjs`; `neighbourAfterClose` in `src/lib/quire/board-order.test.ts`.
+
