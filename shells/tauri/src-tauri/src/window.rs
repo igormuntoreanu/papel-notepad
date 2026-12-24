@@ -77,6 +77,9 @@ pub fn desktop_close(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn desktop_snap(app: AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     let win = main_window(&app)?;
+    if win.is_fullscreen().map_err(|e| e.to_string())? {
+        win.set_fullscreen(false).map_err(|e| e.to_string())?;
+    }
     let was_maximized = win.is_maximized().map_err(|e| e.to_string())?;
     if was_maximized {
         win.unmaximize().map_err(|e| e.to_string())?;
@@ -87,6 +90,7 @@ pub fn desktop_snap(app: AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<()
     let monitor = win
         .current_monitor()
         .map_err(|e| e.to_string())?
+        .or(win.primary_monitor().map_err(|e| e.to_string())?)
         .ok_or_else(|| "no monitor".to_string())?;
     let area = monitor.work_area();
     let (left, top, width, height) = zone_pixels(
@@ -99,11 +103,33 @@ pub fn desktop_snap(app: AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<()
         w,
         h,
     );
-    win.set_size(Size::Physical(PhysicalSize::new(width, height)))
-        .map_err(|e| e.to_string())?;
-    win.set_position(Position::Physical(PhysicalPosition::new(left, top)))
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    // Some shells apply the restore rectangle after the first size call.
+    // Retry until the inner size matches the zone, or the attempts run out.
+    let mut last_error = None;
+    for attempt in 0..4 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        if let Err(error) = win.set_size(Size::Physical(PhysicalSize::new(width, height))) {
+            last_error = Some(error.to_string());
+            continue;
+        }
+        if let Err(error) = win.set_position(Position::Physical(PhysicalPosition::new(left, top))) {
+            last_error = Some(error.to_string());
+            continue;
+        }
+        if let Ok(size) = win.inner_size() {
+            let width_ok = size.width.abs_diff(width) <= 2;
+            let height_ok = size.height.abs_diff(height) <= 2;
+            if width_ok && height_ok {
+                return Ok(());
+            }
+        }
+    }
+    match last_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

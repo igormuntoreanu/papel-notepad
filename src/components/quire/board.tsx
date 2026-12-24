@@ -38,13 +38,15 @@ type Props = {
   canReorder: boolean;
   actions: CardActions;
   now: number;
+  /** Absolute file path for a sheet, when the sync folder is known. */
+  savePath: (meta: NoteMeta) => string | null;
 };
 
 const CARD_MIN = 260;
 
 export const Board = memo(BoardView, (a, b) => a.stamp === b.stamp);
 
-function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReorder, actions, now }: Props) {
+function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReorder, actions, now, savePath }: Props) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [cols, setCols] = useState(1);
   const moved = useRef(false);
@@ -113,6 +115,7 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
             dragging={dragging === id}
             now={now}
             actions={actions}
+            savePath={savePath(meta)}
             onPointerDown={(e) => startDrag(id, e)}
             onOpen={() => {
               if (moved.current) {
@@ -161,6 +164,7 @@ const NoteCard = memo(NoteCardView, (a, b) => {
     a.canReorder === b.canReorder &&
     a.dragging === b.dragging &&
     a.now === b.now &&
+    a.savePath === b.savePath &&
     x.preview === y.preview &&
     x.words === y.words &&
     x.lines === y.lines &&
@@ -184,6 +188,7 @@ function NoteCardView({
   dragging,
   now,
   actions,
+  savePath,
   onPointerDown,
   onOpen,
 }: {
@@ -199,6 +204,7 @@ function NoteCardView({
   dragging: boolean;
   now: number;
   actions: CardActions;
+  savePath: string | null;
   onPointerDown: (e: ReactPointerEvent) => void;
   onOpen: () => void;
 }) {
@@ -280,6 +286,11 @@ function NoteCardView({
               )}
               {edited}
             </p>
+            {savePath && (
+              <p className="card-path" title={savePath}>
+                {savePath}
+              </p>
+            )}
           </div>
           {info.dirty && <span className="dirty" role="img" aria-label="Unsaved" title="Not saved to a file" />}
           <div onClick={(e) => e.stopPropagation()}>
