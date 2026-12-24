@@ -11,7 +11,7 @@ export type PaletteItem = {
 };
 
 /**
- * Ctrl+K / Ctrl+P command palette for instant sheet switching and actions.
+ * Ctrl+K command palette for instant sheet switching and actions.
  */
 export function CommandPalette({
   items,
@@ -26,14 +26,12 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items.slice(0, 24);
+    if (!q) return items;
     const terms = q.split(/\s+/);
-    return items
-      .filter((item) => {
-        const hay = `${item.label} ${item.group} ${item.hint ?? ""}`.toLowerCase();
-        return terms.every((t) => hay.includes(t));
-      })
-      .slice(0, 24);
+    return items.filter((item) => {
+      const hay = `${item.label} ${item.group} ${item.hint ?? ""}`.toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
   }, [items, query]);
 
   useEffect(() => {

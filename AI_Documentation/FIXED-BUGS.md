@@ -650,3 +650,43 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** Added `desktop_open_url` (`xdg-open` on Linux, `open` on macOS, `rundll32.exe` on Windows, restricted to clean `http(s)` URLs and reaped off-thread) and wired `urls.ts` through the bridge with browser fallback. Updated `packaging/linux/papel.desktop` with `Exec=papel %F` and `MimeType=application/x-papel;`.
 - **Guards:** `only_clean_http_urls_are_allowed` in `shells/tauri/src-tauri/src/window.rs`.
 
+## FB-65 — Reload from disk pasted the `.papel` JSON into the sheet
+
+- **Severity:** high
+- **Fixed in:** 0.8.1
+- **Symptom:** After the "changed on disk" banner, Reload from disk replaced the sheet with the raw JSON of the file. The next autosave could then write that JSON back as the note text.
+- **Repro:** Open a saved sheet, change the `.papel` file outside Papel, wait for the banner, and click Reload from disk.
+- **Root cause:** The reload handler read the file as text and edited only the first text block, instead of loading the document the same way Open does.
+- **Fix:** Reload parses `.papel` / `.quire` with `fromPapel` (and plain files with `open_bytes`), restores looks, marks the sheet clean, and records the file mtime. `src/components/quire/quire-app.tsx`.
+- **Guards:** `D1` in `scripts/qa-081.mjs`.
+
+## FB-66 — An external file change was overwritten as soon as you typed
+
+- **Severity:** high
+- **Fixed in:** 0.8.1
+- **Symptom:** The disk-change banner disappeared on the next keystroke, and folder autosave wrote Papel's in-memory copy over the external edit. If the first line changed, the file was also renamed and the external copy was deleted.
+- **Repro:** Open a saved sheet, replace the file on disk, focus the window so the banner appears, then type one character and wait for autosave.
+- **Root cause:** The mtime watcher depended on `notes`, so every edit reset the baseline and cleared the banner. Autosave did not check whether the file had changed underneath it.
+- **Fix:** The watcher follows the open file only. While the banner is up, folder writes for that sheet wait for Reload or an explicit save. A write that sees a newer mtime raises the banner instead of overwriting. `src/components/quire/quire-app.tsx`.
+- **Guards:** `D2` in `scripts/qa-081.mjs`.
+
+## FB-67 — Board shortcuts never ran until a sheet was open
+
+- **Severity:** medium
+- **Fixed in:** 0.8.1
+- **Symptom:** On the board, Ctrl+K did not open the command palette, Ctrl+P did not print, and Ctrl+Shift+T did not pin the window, even though the header advertised those shortcuts.
+- **Repro:** Stay on the board and press Ctrl+K.
+- **Root cause:** The key handler returned as soon as the view was not the open sheet, before the palette, print, and always-on-top shortcuts.
+- **Fix:** Those shortcuts run on the board as well as in a sheet. Ctrl+P prints. `src/components/quire/quire-app.tsx`.
+- **Guards:** `K1`, `K2`, `K3` in `scripts/qa-081.mjs`.
+
+## FB-68 — Command palette hid every action once the board had 24 sheets
+
+- **Severity:** medium
+- **Fixed in:** 0.8.1
+- **Symptom:** With 24 or more sheets, the palette listed only sheets. New sheet, Print, and the paper skins were not in the list, even with an empty search.
+- **Repro:** Create 25 sheets, open the command palette, and look for New sheet.
+- **Root cause:** The palette rendered only the first 24 items, and sheets were listed before actions.
+- **Fix:** The palette lists every match and scrolls. Actions, templates, and papers come before sheets so commands stay reachable. `src/components/quire/command-palette.tsx`, `src/components/quire/quire-app.tsx`.
+- **Guards:** `P1` in `scripts/qa-081.mjs`.
+
