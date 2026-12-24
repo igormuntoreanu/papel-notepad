@@ -242,6 +242,7 @@ export function Sheet({
   sel,
   skin,
   zoom,
+  savePath,
 }: {
   note: NoteMeta;
   session: Session;
@@ -287,6 +288,8 @@ export function Sheet({
   /** Current selection; the caret line drives the per-line align indicator. */
   sel: { blockId: number; start: number; end: number };
   actions: SheetActions;
+  /** Where this sheet is written on disk, or null before a folder is linked. */
+  savePath: string | null;
 }) {
   const [renaming, setRenaming] = useState(false);
   const torn = edge === "torn";
@@ -396,6 +399,11 @@ export function Sheet({
             )}
             {session.is_dirty() && <span className="dirty" role="img" aria-label="Unsaved" title="Not saved to a file" />}
           </div>
+          {savePath && (
+            <p className="sheet-path" title={savePath}>
+              {savePath}
+            </p>
+          )}
           <div className="sheet-tools-row">
             {/* FB-35: Find used to *replace* this row, so every formatting control
                 disappeared while the user was searching. The toolbar is now

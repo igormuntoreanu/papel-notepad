@@ -4,6 +4,8 @@
  *   SN2 a zone calls bridge.snap with that fraction
  *   SN3 Escape closes the flyout without snapping
  *   SN4 a bridge without snap keeps a plain maximize button
+ *   SN5 hover opens the flyout
+ *   SN6 macOS shows Maximize and opens the flyout on hover and right-click
  *
  *   npm run build:desktop && node scripts/qa-snap.mjs
  */
@@ -14,7 +16,7 @@ import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 
 const ROOT = join(process.cwd(), "dist-desktop", "client");
-const OUT = join(process.cwd(), "AI_Documentation", "qa", "0.6.1");
+const OUT = join(process.cwd(), "AI_Documentation", "qa", "0.7.4");
 const PORT = 8106;
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -50,8 +52,10 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(PORT, "127.0.0.1", resolve));
 await mkdir(OUT, { recursive: true });
 
-function bridgeScript(withSnap) {
-    const dir = { id: "d", name: "d" };
+function bridgeScript(options) {
+    const withSnap = options.withSnap;
+    const dir = { id: "/home/qa/notes", name: "notes" };
+    window.__PAPEL_OS__ = options.platform;
     const files = new Map();
     let maximized = false;
     window.__papelSnaps = [];
@@ -106,12 +110,12 @@ function check(name, ok, detail) {
 
 const browser = await chromium.launch({ args: ["--disable-gpu", "--no-sandbox"] });
 
-async function boot(withSnap) {
+async function boot(withSnap, platform = "linux") {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(20000);
   // The argument must be passed in: addInitScript serializes the function and
   // a closed-over Node variable arrives as undefined, which hides snap.
-  await page.addInitScript(bridgeScript, withSnap);
+  await page.addInitScript(bridgeScript, { withSnap, platform });
   await page.goto(`http://127.0.0.1:${PORT}/`);
   const choose = page.getByRole("button", { name: /Choose folder/ });
   await choose.first().waitFor();
@@ -151,6 +155,27 @@ await plain.waitForTimeout(200);
 const flyout = await plain.getByRole("menu", { name: "Snap layouts" }).count();
 check("SN4", flyout === 0, { flyout });
 await plain.close();
+
+const hoverPage = await boot(true);
+await hoverPage.hover('button[aria-label="Maximize"]');
+await hoverPage.waitForTimeout(550);
+const hoverMenu = hoverPage.getByRole("menu", { name: "Snap layouts" });
+const hoverOpen = await hoverMenu.isVisible();
+check("SN5", hoverOpen, { hoverOpen });
+await hoverPage.screenshot({ path: join(OUT, "snap-hover.png") });
+await hoverPage.close();
+
+const mac = await boot(true, "macos");
+const macMax = await mac.getByRole("button", { name: "Maximize" }).count();
+await mac.hover('button[aria-label="Maximize"]');
+await mac.waitForTimeout(550);
+const macHover = await mac.getByRole("menu", { name: "Snap layouts" }).isVisible();
+await mac.keyboard.press("Escape");
+await mac.click('button[aria-label="Maximize"]', { button: "right" });
+const macRight = await mac.getByRole("menu", { name: "Snap layouts" }).isVisible();
+check("SN6", macMax === 1 && macHover && macRight, { macMax, macHover, macRight });
+await mac.screenshot({ path: join(OUT, "snap-macos.png") });
+await mac.close();
 
 await browser.close();
 server.close();

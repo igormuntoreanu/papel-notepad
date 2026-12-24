@@ -715,6 +715,7 @@
 /* macOS draws traffic lights over the overlay title bar. Keep the brand clear of them. */
 .strip[data-os="macos"] .strip-top {
   padding-left: 58px;
+  padding-right: 8px;
 }
 
 .sr-only {
@@ -1707,6 +1708,25 @@
   margin: 2px 0 0;
   font-size: 13px;
   color: var(--ink-soft);
+}
+
+.card-path,
+.sheet-path {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+
+.card-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-path {
+  padding: 0 2px 4px;
+  word-break: break-all;
 }
 
 .card-more {
@@ -2723,11 +2743,8 @@
   }
 
   .focus {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .side {
-    display: none;
+    /* Keep the sheet list on screen when the window is narrowed. */
+    grid-template-columns: minmax(128px, 38%) minmax(0, 1fr);
   }
 
   .sheet-strip {

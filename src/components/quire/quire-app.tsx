@@ -19,6 +19,7 @@ import {
   writeFolderFile,
 } from "@/lib/quire/folder-sync";
 import { defaultSaveExt, extFromFilename, isRich as richFlags, saveExtensions } from "@/lib/quire/save-type";
+import { folderPathOf, joinSavePath } from "@/lib/quire/save-path";
 import { installTextures } from "@/lib/quire/textures";
 import {
   canOpenFile,
@@ -111,6 +112,7 @@ export function QuireApp() {
   const [sort, setSort] = useState<SortMode>("recent");
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [folderName, setFolderName] = useState<string | null>(null);
+  const [folderPath, setFolderPath] = useState<string | null>(null);
   /** Deleted sheets kept until the bin is purged. */
   const [bin, setBin] = useState<StoredBinNote[]>([]);
   /** Per-sheet version history (stored in the `carbon` snapshot slot). */
@@ -196,6 +198,7 @@ export function QuireApp() {
     folderRef.current = handle;
     folderOkRef.current = true;
     setFolderName(handle.name);
+    setFolderPath(folderPathOf(handle));
     setFolderGate(false);
     // Migrate: if folder is empty, push every open sheet once.
     try {
@@ -264,6 +267,7 @@ export function QuireApp() {
             folderRef.current = handle;
             folderOkRef.current = false;
             setFolderName(handle.name);
+            setFolderPath(folderPathOf(handle));
             setFolderGate(true);
           }
         });
@@ -2014,8 +2018,9 @@ export function QuireApp() {
     skinMeta.edge,
     canReorder,
     now,
-    notes.map((n) => `${n.title}:${n.edited}`).join("|"),
+    notes.map((n) => `${n.title}:${n.edited}:${n.diskName ?? ""}`).join("|"),
     unsaved,
+    folderPath ?? "",
   ].join("?");
 
   const board = (compact: boolean) => (
@@ -2030,6 +2035,15 @@ export function QuireApp() {
       canReorder={canReorder}
       actions={cardActions}
       now={now}
+      savePath={(meta) => {
+        if (!folderPath) return null;
+        const file = meta.diskName ?? uniqueFileName(
+          meta.title,
+          defaultSaveExt({ sourceExt: meta.sourceExt }),
+          new Set(notes.filter((n) => n.id !== meta.id && n.diskName).map((n) => n.diskName!.toLowerCase())),
+        );
+        return joinSavePath(folderPath, file);
+      }}
     />
   );
 
@@ -2082,11 +2096,12 @@ export function QuireApp() {
         onImportBackup={() => backupRef.current?.click()}
         folderSupported={canPickFolder()}
         folderName={folderName}
+        folderPath={folderPath}
         onPickFolder={() => {
           void pickSyncFolder()
             .then((handle) => {
               if (!handle) return;
-              void linkFolder(handle).then(() => setMessage(`Syncing sheets to ${handle.name}`));
+              void linkFolder(handle).then(() => setMessage(`Syncing sheets to ${folderPathOf(handle)}`));
             })
             .catch(() => showAlert("Could not open that folder."));
         }}
@@ -2159,6 +2174,23 @@ export function QuireApp() {
                 skin={skin}
                 sel={sel}
                 zoom={zoom}
+                savePath={
+                  folderPath
+                    ? joinSavePath(
+                        folderPath,
+                        note.diskName ??
+                          uniqueFileName(
+                            note.title,
+                            defaultSaveExt({ sourceExt: note.sourceExt }),
+                            new Set(
+                              notes
+                                .filter((n) => n.id !== note.id && n.diskName)
+                                .map((n) => n.diskName!.toLowerCase()),
+                            ),
+                          ),
+                      )
+                    : null
+                }
                 activeKind={activeBlock ? activeBlock.kind : null}
                 cellTarget={cellTarget}
                 selectAll={selectAll}
@@ -2347,13 +2379,13 @@ export function QuireApp() {
                     try {
                       if (folderRef.current && (await verifyFolderPermission(folderRef.current, true))) {
                         await linkFolder(folderRef.current);
-                        setMessage(`Syncing sheets to ${folderRef.current.name}`);
+                        setMessage(`Syncing sheets to ${folderPathOf(folderRef.current)}`);
                         return;
                       }
                       const handle = await pickSyncFolder();
                       if (handle) {
                         await linkFolder(handle);
-                        setMessage(`Syncing sheets to ${handle.name}`);
+                        setMessage(`Syncing sheets to ${folderPathOf(handle)}`);
                       }
                     } catch {
                       showAlert("Could not open that folder.");

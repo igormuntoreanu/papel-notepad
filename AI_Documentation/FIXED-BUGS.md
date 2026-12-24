@@ -581,3 +581,33 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** Deleting the open sheet opens the next sheet in board order, or the previous one if it was last. The board appears only when no sheets remain, or when Board, Back, or Escape is used. The sheet header now has a labeled Board button. `src/components/quire/quire-app.tsx`, `src/components/quire/sheet.tsx`, `src/lib/quire/board-order.ts`.
 - **Guards:** `close-open-sheet-opens-neighbour`, `sheet-board-button-returns-to-board`, `close-last-in-order-opens-previous`, `close-only-sheet-goes-to-board` in `scripts/qa-editor-ce.mjs`; `neighbourAfterClose` in `src/lib/quire/board-order.test.ts`.
 
+## FB-58 — Hover on Maximize did not open snap layouts on Linux, and macOS had no Maximize button
+
+- **Severity:** high
+- **Fixed in:** 0.7.4
+- **Symptom:** Right-click or hover on Maximize should show snap layouts. On Linux, hover showed only the button tooltip and the flyout never opened. macOS never drew the Maximize button, so neither gesture could open the layouts.
+- **Repro:** On the Linux desktop app, rest the pointer on Maximize for half a second. On macOS, look for the same button.
+- **Root cause:** WebKitGTK did not deliver the button's mouseenter, and the native title tooltip covered the control. The window controls, including Maximize, were omitted when the platform was macOS.
+- **Fix:** The flyout opens after the pointer stays on Maximize, using window pointer tracking and the button's hover state. macOS keeps its traffic lights and also shows Maximize, so hover and right-click open the same layouts. Snap placement falls back to the primary monitor and retries the size after a restore. `src/components/quire/header-strip.tsx`, `shells/tauri/src-tauri/src/window.rs`.
+- **Guards:** `SN5`, `SN6` in `scripts/qa-snap.mjs`.
+
+## FB-59 — Narrowing the window hid the sheet list
+
+- **Severity:** medium
+- **Fixed in:** 0.7.4
+- **Symptom:** Resizing the window below 760px removed the sheets on the left, leaving only the open sheet.
+- **Repro:** Open a sheet, then drag the window narrower than 760px.
+- **Root cause:** The phone layout set `.side { display: none }` and collapsed `.focus` to one column.
+- **Fix:** The focus view keeps two columns at every width, and the sheet list stays visible. `src/styles.css`.
+- **Guards:** `LP1` in `scripts/qa-layout-path.mjs`.
+
+## FB-60 — Notes did not show where they are saved
+
+- **Severity:** medium
+- **Fixed in:** 0.7.4
+- **Symptom:** The app only said it was syncing to a folder name. The sheet and the board did not show the file path.
+- **Repro:** Link a folder, open a sheet, and look for the file location.
+- **Root cause:** The desktop folder id is the full path, but the UI stored only the last path segment.
+- **Fix:** Each sheet and each board card shows the file path. Settings shows the folder path. `src/lib/quire/save-path.ts`, `src/components/quire/{quire-app,sheet,board,header-strip}.tsx`.
+- **Guards:** `LP2`, `LP3` in `scripts/qa-layout-path.mjs`; `joinSavePath` in `src/lib/quire/save-path.test.ts`.
+

@@ -71,6 +71,7 @@ export function HeaderStrip({
   onImportBackup,
   folderSupported,
   folderName,
+  folderPath,
   onPickFolder,
   session,
   metrics,
@@ -107,6 +108,7 @@ export function HeaderStrip({
   onImportBackup: () => void;
   folderSupported: boolean;
   folderName: string | null;
+  folderPath: string | null;
   onPickFolder: () => void;
   session: Session | null;
   metrics: ArrayLike<number>;
@@ -132,6 +134,7 @@ export function HeaderStrip({
   const snapPanelRef = useRef<HTMLDivElement>(null);
   const snapOpenTimer = useRef<number | null>(null);
   const snapCloseTimer = useRef<number | null>(null);
+  const pointerRef = useRef({ x: 0, y: 0 });
   const canSnap = typeof bridge?.snap === "function";
 
   function clearSnapTimers() {
@@ -154,15 +157,24 @@ export function HeaderStrip({
     setSnapOpen(true);
   }
 
+  function pointerOnMax(x: number, y: number) {
+    const rect = maxBtnRef.current?.getBoundingClientRect();
+    if (!rect) return false;
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }
+
   function armSnapOpen() {
     if (!canSnap) return;
     if (snapCloseTimer.current !== null) window.clearTimeout(snapCloseTimer.current);
     snapCloseTimer.current = null;
     if (snapOpen) return;
-    if (snapOpenTimer.current !== null) window.clearTimeout(snapOpenTimer.current);
+    // A second move must not restart the wait, or a resting pointer never opens the flyout.
+    if (snapOpenTimer.current !== null) return;
     snapOpenTimer.current = window.setTimeout(() => {
       snapOpenTimer.current = null;
-      placeSnap();
+      if (maxBtnRef.current?.matches(":hover") || pointerOnMax(pointerRef.current.x, pointerRef.current.y)) {
+        placeSnap();
+      }
     }, 400);
   }
 
@@ -197,6 +209,41 @@ export function HeaderStrip({
   }, [snapOpen]);
 
   useEffect(() => () => clearSnapTimers(), []);
+
+  // WebKitGTK does not deliver mouseenter on the frameless title bar, and a
+  // native title tooltip covers the button. Track the pointer on the window
+  // and open the layouts once it has stayed on Maximize.
+  useEffect(() => {
+    if (!canSnap) return;
+    const onMove = (event: PointerEvent) => {
+      pointerRef.current = { x: event.clientX, y: event.clientY };
+      if (pointerOnMax(event.clientX, event.clientY)) {
+        armSnapOpen();
+        return;
+      }
+      if (snapOpenTimer.current !== null) {
+        window.clearTimeout(snapOpenTimer.current);
+        snapOpenTimer.current = null;
+      }
+      const panel = snapPanelRef.current?.getBoundingClientRect();
+      const onPanel =
+        !!panel &&
+        event.clientX >= panel.left &&
+        event.clientX <= panel.right &&
+        event.clientY >= panel.top &&
+        event.clientY <= panel.bottom;
+      if (snapOpen && !onPanel) armSnapClose();
+    };
+    window.addEventListener("pointermove", onMove);
+    // :hover still matches on WebKitGTK when pointer events do not reach the button.
+    const poll = window.setInterval(() => {
+      if (maxBtnRef.current?.matches(":hover")) armSnapOpen();
+    }, 120);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.clearInterval(poll);
+    };
+  }, [canSnap, snapOpen]);
 
   async function applySnap(rect: SnapRect) {
     if (!bridge?.snap) return;
@@ -463,7 +510,7 @@ export function HeaderStrip({
                   folderName ? (
                     <>
                       <p className="menu-note">
-                        <FolderSync aria-hidden="true" className="menu-inline-icon" /> Syncing to {folderName}
+                        <FolderSync aria-hidden="true" className="menu-inline-icon" /> Syncing to {folderPath ?? folderName}
                       </p>
                       <button type="button" className="menu-item" onClick={onPickFolder}>
                         Change folder…
@@ -487,18 +534,20 @@ export function HeaderStrip({
               </div>
             }
           />
-          {isDesktop && bridge && platform !== "macos" && (
+          {isDesktop && bridge && (
             <div className="win-controls strip-no-drag" role="group" aria-label="Window">
-              <span className="win-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="win-btn"
-                aria-label="Minimize"
-                title="Minimize"
-                onClick={() => void bridge.minimize()}
-              >
-                <Minus />
-              </button>
+              {platform !== "macos" && <span className="win-sep" aria-hidden="true" />}
+              {platform !== "macos" && (
+                <button
+                  type="button"
+                  className="win-btn"
+                  aria-label="Minimize"
+                  title="Minimize"
+                  onClick={() => void bridge.minimize()}
+                >
+                  <Minus />
+                </button>
+              )}
               <button
                 ref={maxBtnRef}
                 type="button"
@@ -506,15 +555,7 @@ export function HeaderStrip({
                 aria-label={maximized ? "Restore" : "Maximize"}
                 aria-haspopup={canSnap ? "menu" : undefined}
                 aria-expanded={canSnap ? snapOpen : undefined}
-                title={
-                  canSnap
-                    ? maximized
-                      ? "Restore. Right-click or hover for snap layouts."
-                      : "Maximize. Right-click or hover for snap layouts."
-                    : maximized
-                      ? "Restore"
-                      : "Maximize"
-                }
+                title={canSnap ? undefined : maximized ? "Restore" : "Maximize"}
                 onClick={() => {
                   setSnapOpen(false);
                   void bridge.toggleMaximize().then(async () => {
@@ -524,11 +565,15 @@ export function HeaderStrip({
                 onContextMenu={(event) => {
                   if (!canSnap) return;
                   event.preventDefault();
+                  event.stopPropagation();
                   clearSnapTimers();
                   placeSnap();
                 }}
-                onMouseEnter={armSnapOpen}
-                onMouseLeave={armSnapClose}
+                onPointerEnter={armSnapOpen}
+                onPointerLeave={() => {
+                  if (maxBtnRef.current?.matches(":hover")) return;
+                  armSnapClose();
+                }}
               >
                 {maximized ? <WinRestoreIcon /> : <WinMaximizeIcon />}
               </button>
@@ -541,11 +586,11 @@ export function HeaderStrip({
                     role="menu"
                     aria-label="Snap layouts"
                     style={{ top: snapBox.top, right: snapBox.right }}
-                    onMouseEnter={() => {
+                    onPointerEnter={() => {
                       if (snapCloseTimer.current !== null) window.clearTimeout(snapCloseTimer.current);
                       snapCloseTimer.current = null;
                     }}
-                    onMouseLeave={armSnapClose}
+                    onPointerLeave={armSnapClose}
                   >
                     {SNAP_LAYOUTS.map((layout) => (
                       <div key={layout.id} className="snap-layout" role="group" aria-label={layout.label}>
@@ -571,15 +616,17 @@ export function HeaderStrip({
                   </div>,
                   document.body,
                 )}
-              <button
-                type="button"
-                className="win-btn win-close"
-                aria-label="Close"
-                title="Close"
-                onClick={() => void bridge.close()}
-              >
-                <X />
-              </button>
+              {platform !== "macos" && (
+                <button
+                  type="button"
+                  className="win-btn win-close"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={() => void bridge.close()}
+                >
+                  <X />
+                </button>
+              )}
             </div>
           )}
         </div>
