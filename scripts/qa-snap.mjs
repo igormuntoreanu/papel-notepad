@@ -6,6 +6,7 @@
  *   SN4 a bridge without snap keeps a plain maximize button
  *   SN5 hover opens the flyout
  *   SN6 macOS shows Maximize and opens the flyout on hover and right-click
+ *   SN7 Wayland disables snap layouts and keeps a plain Maximize button
  *
  *   npm run build:desktop && node scripts/qa-snap.mjs
  */
@@ -56,6 +57,7 @@ function bridgeScript(options) {
     const withSnap = options.withSnap;
     const dir = { id: "/home/qa/notes", name: "notes" };
     window.__PAPEL_OS__ = options.platform;
+    if (options.display) window.__PAPEL_DISPLAY__ = options.display;
     const files = new Map();
     let maximized = false;
     window.__papelSnaps = [];
@@ -110,12 +112,12 @@ function check(name, ok, detail) {
 
 const browser = await chromium.launch({ args: ["--disable-gpu", "--no-sandbox"] });
 
-async function boot(withSnap, platform = "linux") {
+async function boot(withSnap, platform = "linux", display = undefined) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(20000);
   // The argument must be passed in: addInitScript serializes the function and
   // a closed-over Node variable arrives as undefined, which hides snap.
-  await page.addInitScript(bridgeScript, { withSnap, platform });
+  await page.addInitScript(bridgeScript, { withSnap, platform, display });
   await page.goto(`http://127.0.0.1:${PORT}/`);
   const choose = page.getByRole("button", { name: /Choose folder/ });
   await choose.first().waitFor();
@@ -176,6 +178,21 @@ const macRight = await mac.getByRole("menu", { name: "Snap layouts" }).isVisible
 check("SN6", macMax === 1 && macHover && macRight, { macMax, macHover, macRight });
 await mac.screenshot({ path: join(OUT, "snap-macos.png") });
 await mac.close();
+
+const wayland = await boot(true, "linux", "wayland");
+await wayland.click('button[aria-label="Maximize"]', { button: "right" });
+await wayland.waitForTimeout(150);
+const waylandRight = await wayland.getByRole("menu", { name: "Snap layouts" }).count();
+await wayland.hover('button[aria-label="Maximize"]');
+await wayland.waitForTimeout(550);
+const waylandHover = await wayland.getByRole("menu", { name: "Snap layouts" }).count();
+const waylandTitle = await wayland.getByRole("button", { name: "Maximize" }).getAttribute("title");
+check("SN7", waylandRight === 0 && waylandHover === 0 && waylandTitle === "Maximize", {
+  waylandRight,
+  waylandHover,
+  waylandTitle,
+});
+await wayland.close();
 
 await browser.close();
 server.close();

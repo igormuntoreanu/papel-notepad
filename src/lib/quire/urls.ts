@@ -6,6 +6,8 @@
  * spans are what the paste path turns into links (see `links.ts`).
  */
 
+import { desktopBridge } from "../desktop/bridge.ts";
+
 const URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 
 function trimTrailingPunct(url: string): string {
@@ -43,5 +45,12 @@ export function urlAt(text: string, pos: number): string | null {
 
 export function openUrl(url: string): void {
   if (!/^https?:\/\//i.test(url)) return;
+  const bridge = desktopBridge();
+  if (typeof bridge?.openUrl === "function") {
+    void bridge.openUrl(url).catch(() => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+    return;
+  }
   window.open(url, "_blank", "noopener,noreferrer");
 }

@@ -104,7 +104,7 @@ fn dir_is_writable(dir: &Path) -> bool {
     ok
 }
 
-/// `bridge.js`, plus the host the page uses for traffic lights and Cmd+H.
+/// `bridge.js`, plus host/display hints for traffic lights, Cmd+H, and Wayland.
 fn desktop_init_script() -> String {
     let os = if cfg!(target_os = "macos") {
         "macos"
@@ -113,8 +113,17 @@ fn desktop_init_script() -> String {
     } else {
         "linux"
     };
+    let display = if cfg!(target_os = "linux") {
+        if window::is_wayland_session() {
+            "wayland"
+        } else {
+            "x11"
+        }
+    } else {
+        "native"
+    };
     format!(
-        "{}\nwindow.__PAPEL_OS__={os:?};\n",
+        "{}\nwindow.__PAPEL_OS__={os:?};\nwindow.__PAPEL_DISPLAY__={display:?};\n",
         include_str!("bridge.js")
     )
 }
@@ -146,6 +155,10 @@ fn main() {
             window::desktop_toggle_maximize,
             window::desktop_is_maximized,
             window::desktop_close,
+            window::desktop_start_dragging,
+            window::desktop_start_resize_dragging,
+            window::desktop_can_snap,
+            window::desktop_open_url,
             window::desktop_snap,
         ])
         .setup(move |app| {

@@ -18,6 +18,8 @@ export interface DesktopDir {
   name: string;
 }
 
+export type ResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
 export interface DesktopBridge {
   /** Contract revision. A shell and this file must agree, or we refuse to use it. */
   readonly version: number;
@@ -29,6 +31,18 @@ export interface DesktopBridge {
   toggleMaximize(): Promise<void>;
   isMaximized(): Promise<boolean>;
   close(): Promise<void>;
+
+  /** Start dragging the frameless window. Optional for older shells. */
+  startDrag?(): Promise<void>;
+
+  /** Start resizing the frameless window from an edge or corner. */
+  startResizeDrag?(direction: ResizeDirection): Promise<void>;
+
+  /** False when the display server forbids client window placement (Wayland). */
+  canSnap?(): Promise<boolean>;
+
+  /** Open an http(s) URL in the OS default browser. */
+  openUrl?(url: string): Promise<void>;
 
   /**
    * Move this window into a fraction of the monitor work area.
@@ -74,10 +88,12 @@ export interface DesktopBridge {
 }
 
 export type DesktopPlatform = "macos" | "windows" | "linux";
+export type DesktopDisplay = "wayland" | "x11" | "native";
 
 /**
  * Bump when a required method is added or its meaning changes.
- * `snap` is optional on purpose: older stubs and the browser keep working at v2.
+ * `snap`, `startDrag`, `startResizeDrag`, `canSnap`, and `openUrl` are optional
+ * on purpose: older stubs and the browser keep working at v2.
  */
 export const DESKTOP_BRIDGE_VERSION = 2;
 
@@ -86,6 +102,8 @@ declare global {
     __PAPEL_DESKTOP__?: DesktopBridge;
     /** Set by the desktop shell before the page runs. Absent in a browser. */
     __PAPEL_OS__?: DesktopPlatform;
+    /** Display backend hint set by the shell (`wayland` / `x11` / `native`). */
+    __PAPEL_DISPLAY__?: DesktopDisplay;
   }
 }
 
@@ -94,6 +112,14 @@ export function desktopPlatform(): DesktopPlatform | null {
   if (typeof window === "undefined") return null;
   const os = window.__PAPEL_OS__;
   if (os === "macos" || os === "windows" || os === "linux") return os;
+  return null;
+}
+
+/** The shell's display backend hint, or `null` when unset. */
+export function desktopDisplay(): DesktopDisplay | null {
+  if (typeof window === "undefined") return null;
+  const display = window.__PAPEL_DISPLAY__;
+  if (display === "wayland" || display === "x11" || display === "native") return display;
   return null;
 }
 

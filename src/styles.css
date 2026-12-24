@@ -723,6 +723,27 @@
   app-region: no-drag;
 }
 
+.strip[data-desktop="on"] .brand-name,
+.strip[data-desktop="on"] .strip-status > span,
+.strip[data-desktop="on"] .status-msg {
+  user-select: none;
+}
+
+/* Frameless Linux/Wayland resize hit-zones (hidden while maximized). */
+.win-resize-edge {
+  position: fixed;
+  z-index: 900;
+  background: transparent;
+}
+.win-resize-n { top: 0; left: 8px; right: 8px; height: 4px; cursor: ns-resize; }
+.win-resize-s { bottom: 0; left: 8px; right: 8px; height: 4px; cursor: ns-resize; }
+.win-resize-w { left: 0; top: 8px; bottom: 8px; width: 4px; cursor: ew-resize; }
+.win-resize-e { right: 0; top: 8px; bottom: 8px; width: 4px; cursor: ew-resize; }
+.win-resize-nw { top: 0; left: 0; width: 8px; height: 8px; cursor: nwse-resize; }
+.win-resize-ne { top: 0; right: 0; width: 8px; height: 8px; cursor: nesw-resize; }
+.win-resize-sw { bottom: 0; left: 0; width: 8px; height: 8px; cursor: nesw-resize; }
+.win-resize-se { bottom: 0; right: 0; width: 8px; height: 8px; cursor: nwse-resize; }
+
 /* macOS draws traffic lights over the overlay title bar. Keep the brand clear of them. */
 .strip[data-os="macos"] .strip-top {
   padding-left: 58px;

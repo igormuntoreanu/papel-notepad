@@ -34,7 +34,12 @@ function WinRestoreIcon() {
 }
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { desktopBridge, desktopPlatform } from "@/lib/desktop/bridge";
+import {
+  desktopBridge,
+  desktopDisplay,
+  desktopPlatform,
+  type ResizeDirection,
+} from "@/lib/desktop/bridge";
 import { SNAP_LAYOUTS, type SnapRect } from "@/lib/desktop/snap-layouts";
 import type { Session } from "@/lib/quire/engine";
 import { tornClip } from "@/lib/quire/torn";
@@ -44,6 +49,9 @@ import { APP_VERSION } from "@/lib/version";
 import { DropMenu } from "./drop-menu";
 
 const HEADER_CLIP = tornClip("papel-header", 5, { bottom: true }, 40);
+const RESIZE_EDGES: ResizeDirection[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+const NO_DRAG_SELECTOR =
+  ".strip-no-drag, button, input, select, textarea, a, label, [role='menu'], [role='menuitem']";
 
 export type SwitchItem = { id: string; title: string; dirty: boolean };
 
@@ -125,17 +133,23 @@ export function HeaderStrip({
   const bridge = desktopBridge();
   const isDesktop = bridge !== null;
   const platform = desktopPlatform();
+  const display = desktopDisplay();
 
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [maximized, setMaximized] = useState(false);
+  const [snapAllowed, setSnapAllowed] = useState(display !== "wayland");
   const [snapOpen, setSnapOpen] = useState(false);
   const [snapBox, setSnapBox] = useState({ top: 0, right: 8 });
   const maxBtnRef = useRef<HTMLButtonElement>(null);
   const snapPanelRef = useRef<HTMLDivElement>(null);
   const snapOpenTimer = useRef<number | null>(null);
   const snapCloseTimer = useRef<number | null>(null);
+  const snapCooldownUntil = useRef(0);
   const pointerRef = useRef({ x: 0, y: 0 });
-  const canSnap = typeof bridge?.snap === "function";
+  const canSnap = typeof bridge?.snap === "function" && snapAllowed;
+  const useNativeDragAttr = isDesktop && typeof bridge?.startDrag !== "function";
+  const canResizeEdges =
+    isDesktop && platform === "linux" && !maximized && typeof bridge?.startResizeDrag === "function";
 
   function clearSnapTimers() {
     if (snapOpenTimer.current !== null) window.clearTimeout(snapOpenTimer.current);
@@ -165,6 +179,7 @@ export function HeaderStrip({
 
   function armSnapOpen() {
     if (!canSnap) return;
+    if (Date.now() < snapCooldownUntil.current) return;
     if (snapCloseTimer.current !== null) window.clearTimeout(snapCloseTimer.current);
     snapCloseTimer.current = null;
     if (snapOpen) return;
@@ -247,8 +262,15 @@ export function HeaderStrip({
 
   async function applySnap(rect: SnapRect) {
     if (!bridge?.snap) return;
+    clearSnapTimers();
+    // Avoid immediately reopening the flyout if the resized window moves Maximize under the cursor.
+    snapCooldownUntil.current = Date.now() + 700;
     setSnapOpen(false);
-    await bridge.snap(rect);
+    try {
+      await bridge.snap(rect);
+    } catch (err) {
+      onMessage(err instanceof Error ? err.message : "Could not snap window.");
+    }
     setMaximized(await bridge.isMaximized());
   }
 
@@ -261,8 +283,38 @@ export function HeaderStrip({
     void bridge.isMaximized().then((v) => {
       if (!cancelled) setMaximized(v);
     });
+    if (typeof bridge.canSnap === "function") {
+      void bridge
+        .canSnap()
+        .then((allowed) => {
+          if (cancelled) return;
+          const ok = Boolean(allowed);
+          setSnapAllowed(ok);
+          if (!ok) {
+            clearSnapTimers();
+            setSnapOpen(false);
+          }
+        })
+        .catch(() => undefined);
+    }
+    let resizeTimer: number | null = null;
+    const onResize = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        void bridge
+          .isMaximized()
+          .then((v) => {
+            if (!cancelled) setMaximized(v);
+          })
+          .catch(() => undefined);
+      }, 100);
+    };
+    window.addEventListener("resize", onResize);
     return () => {
       cancelled = true;
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      window.removeEventListener("resize", onResize);
     };
   }, [bridge]);
 
@@ -309,11 +361,27 @@ export function HeaderStrip({
       data-view={view}
       data-desktop={isDesktop ? "on" : "off"}
       data-os={platform ?? undefined}
-      data-tauri-drag-region={isDesktop ? true : undefined}
+      data-tauri-drag-region={useNativeDragAttr ? true : undefined}
+      onMouseDown={(event) => {
+        if (!isDesktop || !bridge || event.button !== 0) return;
+        const target = event.target as HTMLElement | null;
+        if (!target || target.closest(NO_DRAG_SELECTOR)) return;
+        if (event.detail === 2) {
+          event.preventDefault();
+          void bridge.toggleMaximize().then(async () => {
+            setMaximized(await bridge.isMaximized());
+          });
+          return;
+        }
+        if (typeof bridge.startDrag === "function") {
+          event.preventDefault();
+          void bridge.startDrag().catch(() => undefined);
+        }
+      }}
     >
-      <div className="strip-paper" data-tauri-drag-region={isDesktop ? true : undefined}>
+      <div className="strip-paper" data-tauri-drag-region={useNativeDragAttr ? true : undefined}>
         <div className="strip-bg" style={{ clipPath: HEADER_CLIP }} aria-hidden="true" />
-        <div className="strip-top" data-tauri-drag-region={isDesktop ? true : undefined}>
+        <div className="strip-top" data-tauri-drag-region={useNativeDragAttr ? true : undefined}>
           <span className="brand-name">
             Papel <span className="brand-ver">(v{appVersion})</span>
           </span>
@@ -632,6 +700,26 @@ export function HeaderStrip({
         </div>
 
       </div>
+      {canResizeEdges &&
+        bridge?.startResizeDrag &&
+        createPortal(
+          <>
+            {RESIZE_EDGES.map((dir) => (
+              <div
+                key={dir}
+                className={`win-resize-edge win-resize-${dir}`}
+                aria-hidden="true"
+                onMouseDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void bridge.startResizeDrag?.(dir).catch(() => undefined);
+                }}
+              />
+            ))}
+          </>,
+          document.body,
+        )}
     </header>
   );
 }

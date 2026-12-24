@@ -621,3 +621,32 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** Table rules and picker cells use a translucent mix of the skin's own ink, so light papers keep a dark hairline and dark papers get a chalk, phosphor, or pale-blue line. `src/styles.css`.
 - **Guards:** `TS1`, `TS2`, `TS3` in `scripts/qa-table-skins.mjs`.
 
+## FB-62 — Frameless window could not be dragged on Linux (and child strip elements blocked drags)
+
+- **Severity:** high
+- **Fixed in:** 0.7.6
+- **Symptom:** Dragging the top header strip did not move the Papel window on Linux (CachyOS / KDE Plasma 6 Wayland).
+- **Repro:** Launch the Tauri desktop app on Linux and try dragging the title bar or brand/status text.
+- **Root cause:** `shells/tauri/src-tauri/capabilities/default.json` only granted `core:default` (missing `core:window:allow-start-dragging`, `core:window:allow-start-resize-dragging`, and `core:window:allow-internal-toggle-maximize`). Child elements inside the header (`.brand-name`, `.strip-status`, etc.) do not inherit `data-tauri-drag-region`, and WebKitGTK ignores `-webkit-app-region: drag`.
+- **Fix:** Added the required `core:window:` permissions, exposed `desktop_start_dragging` and `desktop_start_resize_dragging`, handled primary-button drag + double-click toggle-maximize across non-interactive header space (without double-calling `data-tauri-drag-region`), and added thin Linux frameless edge resize handles. `shells/tauri/src-tauri/capabilities/default.json`, `shells/tauri/src-tauri/src/{window,main}.rs`, `shells/tauri/src-tauri/src/bridge.js`, `src/lib/desktop/bridge.ts`, `src/components/quire/header-strip.tsx`, `src/styles.css`.
+
+## FB-63 — Snap layouts resized without moving on Wayland and blocked the UI thread
+
+- **Severity:** high
+- **Fixed in:** 0.7.6
+- **Symptom:** Clicking a snap zone on Wayland shrank the window to the zone's dimensions but left it in the wrong position, and hovering/resizing could reopen the flyout immediately.
+- **Repro:** On KDE Plasma 6 Wayland, hover or right-click Maximize and pick a zone such as bottom-right.
+- **Root cause:** Wayland's `xdg-shell` forbids clients from calling `set_position`, so `desktop_snap` silently no-op'd on position while still applying `set_size`. `desktop_snap` also ran `std::thread::sleep` synchronously on the main UI thread.
+- **Fix:** Detect Wayland (`is_wayland_from_env`, respecting `GDK_BACKEND` overrides), expose `__PAPEL_DISPLAY__` / `desktop_can_snap`, hide the snap flyout on Wayland (returning an error if called directly), add a short reopen cooldown after snapping, sync `maximized` state on debounced window resizes, and move `desktop_snap`'s wait/retry loop into `tauri::async_runtime::spawn_blocking`. `shells/tauri/src-tauri/src/{window,main}.rs`, `shells/tauri/src-tauri/src/bridge.js`, `src/lib/desktop/bridge.ts`, `src/components/quire/header-strip.tsx`.
+- **Guards:** `SN7` in `scripts/qa-snap.mjs`; `detects_wayland_and_respects_gdk_backend_override` in `shells/tauri/src-tauri/src/window.rs`.
+
+## FB-64 — External links and Arch file associations on Linux
+
+- **Severity:** medium
+- **Fixed in:** 0.7.6
+- **Symptom:** `window.open` is not reliable in WebKitGTK/Tauri 2 for opening external links in the default browser, and Arch's `papel.desktop` omitted `%F` and `MimeType=application/x-papel;`.
+- **Repro:** Ctrl+click a link on Linux desktop, or double-click a `.papel` file on Arch Linux.
+- **Root cause:** `src/lib/quire/urls.ts` called `window.open` directly, and `packaging/linux/papel.desktop` diverged from `packaging/linux/papel.desktop.hbs`.
+- **Fix:** Added `desktop_open_url` (`xdg-open` on Linux, `open` on macOS, `rundll32.exe` on Windows, restricted to clean `http(s)` URLs and reaped off-thread) and wired `urls.ts` through the bridge with browser fallback. Updated `packaging/linux/papel.desktop` with `Exec=papel %F` and `MimeType=application/x-papel;`.
+- **Guards:** `only_clean_http_urls_are_allowed` in `shells/tauri/src-tauri/src/window.rs`.
+
