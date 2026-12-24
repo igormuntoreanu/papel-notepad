@@ -611,3 +611,13 @@ Guards live in `scripts/verify-bugs.mjs` unless a unit test is named. Build `dis
 - **Fix:** Each sheet and each board card shows the file path. Settings shows the folder path. `src/lib/quire/save-path.ts`, `src/components/quire/{quire-app,sheet,board,header-strip}.tsx`.
 - **Guards:** `LP2`, `LP3` in `scripts/qa-layout-path.mjs`; `joinSavePath` in `src/lib/quire/save-path.test.ts`.
 
+## FB-61 — Table lines disappeared on the dark papers
+
+- **Severity:** medium
+- **Fixed in:** 0.7.5
+- **Symptom:** A new table, and the size picker used to draw one, drew dark brown rules. On Chalkboard, Terminal, and Blueprint those lines were nearly the same colour as the sheet, so the grid was hard to see.
+- **Repro:** Switch to Chalkboard, open Insert table, and insert a table.
+- **Root cause:** Cell borders and picker cells used a fixed warm brown (`rgb(60 36 12 / …)`). Blueprint was the only skin that overrode the table border.
+- **Fix:** Table rules and picker cells use a translucent mix of the skin's own ink, so light papers keep a dark hairline and dark papers get a chalk, phosphor, or pale-blue line. `src/styles.css`.
+- **Guards:** `TS1`, `TS2`, `TS3` in `scripts/qa-table-skins.mjs`.
+

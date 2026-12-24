@@ -90,6 +90,17 @@
   --editor-size: 16px;
   --editor-leading: 1.7;
   --line: calc(var(--editor-size) * var(--editor-leading));
+  /* Table rules follow the skin ink. A fixed brown hairline vanishes on the dark
+     papers (Chalkboard, Terminal, Blueprint) and reads as black on the light ones. */
+  --table-line: var(--ink);
+  --table-line-strong: var(--ink);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .desk {
+    --table-line: color-mix(in srgb, var(--ink) 52%, transparent);
+    --table-line-strong: color-mix(in srgb, var(--ink) 78%, transparent);
+  }
 }
 
 .desk[data-skin="paper"] {
@@ -1227,14 +1238,20 @@
   width: 100%;
   aspect-ratio: 1;
   padding: 0;
-  border: 1px solid rgb(60 36 12 / 0.28);
+  border: 1px solid var(--table-line);
   border-radius: var(--radius-xs);
   background: transparent;
 }
 
 .pick-cell.is-on {
-  border-color: var(--blue);
-  background: rgb(42 109 181 / 0.14);
+  border-color: var(--table-line-strong);
+  background: var(--paper-2);
+}
+
+@supports (color: color-mix(in srgb, red, red)) {
+  .pick-cell.is-on {
+    background: color-mix(in srgb, var(--ink) 16%, transparent);
+  }
 }
 
 .table-picker-hint {
@@ -2188,13 +2205,13 @@
 }
 
 .sheet-table td {
-  border: 1px solid rgb(60 36 12 / 0.35);
+  border: 1px solid var(--table-line);
   padding: 0;
   vertical-align: top;
 }
 
 .sheet-table td.is-range {
-  box-shadow: inset 0 0 0 2px #1e4f8c;
+  box-shadow: inset 0 0 0 2px var(--table-line-strong);
 }
 
 /* A cell is a textarea behind a styled overlay, the same trick as the page
@@ -2262,10 +2279,6 @@
 .sheet-table td:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-.desk[data-skin="blueprint"] .sheet-table td {
-  border-color: #ffffff;
 }
 
 .fill-1 {
