@@ -428,6 +428,110 @@ await page.waitForTimeout(200);
 const afterBlock = await page.evaluate(() => document.activeElement?.closest(".block")?.dataset.blockId);
 check("page-down-crosses-image", !!beforeBlock && !!afterBlock && beforeBlock !== afterBlock, { beforeBlock, afterBlock });
 
+async function goBoard() {
+  const back = page.getByRole("button", { name: "Back to board" });
+  if (await back.count()) await back.click();
+  await page.waitForTimeout(200);
+}
+async function nameSheet(title) {
+  await newSheet();
+  await page.keyboard.type(title);
+  await page.waitForTimeout(120);
+}
+async function openCard(title) {
+  await goBoard();
+  await page.locator(".card", { hasText: title }).first().click();
+  await page.waitForTimeout(200);
+}
+async function confirmBin() {
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Move to bin" }).click();
+  await page.waitForTimeout(250);
+}
+async function deleteOpenSheet() {
+  await page.getByRole("button", { name: "Save options" }).click();
+  await page.getByRole("menuitem", { name: "Delete sheet…" }).click();
+  await confirmBin();
+}
+async function clearBoard() {
+  await goBoard();
+  while ((await page.locator(".card").count()) > 0) {
+    const title = (await page.locator(".card-title").first().innerText()).trim();
+    await page.getByRole("button", { name: `Actions for ${title}`, exact: true }).click();
+    await page.locator(".menu-item", { hasText: "Delete sheet" }).click();
+    await confirmBin();
+  }
+}
+
+await clearBoard();
+await nameSheet("Alpha close");
+await goBoard();
+await nameSheet("Beta close");
+await goBoard();
+await nameSheet("Gamma close");
+const boardButton = await page.locator(".sheet-board").innerText();
+await openCard("Beta close");
+await deleteOpenSheet();
+const afterClose = await page.evaluate(() => ({
+  focus: !!document.querySelector(".page .ce-root"),
+  title: document.querySelector(".sheet-title")?.textContent ?? "",
+  boardCards: document.querySelectorAll(".card").length,
+}));
+check(
+  "close-open-sheet-opens-neighbour",
+  afterClose.focus && afterClose.title.includes("Alpha close") && boardButton.includes("Board"),
+  { ...afterClose, boardButton },
+);
+
+await page.getByRole("button", { name: "Back to board" }).click();
+await page.waitForTimeout(200);
+const afterBoard = await page.evaluate(() => ({
+  focus: !!document.querySelector(".page"),
+  cards: [...document.querySelectorAll(".card")].map((card) => card.textContent ?? ""),
+}));
+check(
+  "sheet-board-button-returns-to-board",
+  !afterBoard.focus && afterBoard.cards.some((text) => text.includes("Alpha close")) && afterBoard.cards.some((text) => text.includes("Gamma close")),
+  afterBoard,
+);
+
+await openCard("Alpha close");
+await deleteOpenSheet();
+const afterLastNeighbour = await page.evaluate(() => ({
+  focus: !!document.querySelector(".page .ce-root"),
+  title: document.querySelector(".sheet-title")?.textContent ?? "",
+}));
+check(
+  "close-last-in-order-opens-previous",
+  afterLastNeighbour.focus && afterLastNeighbour.title.includes("Gamma close"),
+  afterLastNeighbour,
+);
+
+await deleteOpenSheet();
+const afterEmpty = await page.evaluate(() => ({
+  focus: !!document.querySelector(".page"),
+  cards: document.querySelectorAll(".card").length,
+}));
+check("close-only-sheet-goes-to-board", !afterEmpty.focus && afterEmpty.cards === 0, afterEmpty);
+
+await nameSheet("Board stay");
+await goBoard();
+await nameSheet("Board other");
+await goBoard();
+const boardBefore = await page.locator(".card").count();
+await page.getByRole("button", { name: "Actions for Board stay", exact: true }).click();
+await page.locator(".menu-item", { hasText: "Delete sheet" }).click();
+await confirmBin();
+const afterBoardDelete = await page.evaluate(() => ({
+  focus: !!document.querySelector(".page"),
+  cards: [...document.querySelectorAll(".card-title")].map((el) => el.textContent ?? ""),
+}));
+check(
+  "close-from-board-stays-on-board",
+  !afterBoardDelete.focus && boardBefore === 2 && afterBoardDelete.cards.length === 1 && afterBoardDelete.cards[0]?.includes("Board other"),
+  afterBoardDelete,
+);
+
 const fail = results.filter((r) => !r.ok);
 console.log(`\n${results.length - fail.length} pass / ${fail.length} fail`);
 await browser.close();

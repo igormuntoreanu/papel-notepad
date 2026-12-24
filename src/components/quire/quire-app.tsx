@@ -40,6 +40,7 @@ import { Sheet, type FindState, type SheetActions, type StyleState } from "./she
 import type { CellRange, CellTarget } from "./table-block";
 import { ceRootFrom, readCeSelection } from "@/lib/quire/ce-selection";
 import { pageSheet, settlePageCaret } from "@/lib/quire/page-move";
+import { neighbourAfterClose, visibleBoardOrder } from "@/lib/quire/board-order";
 import { FONT_CODES, STYLE_CODES, type BlockLook } from "@/lib/quire/typefaces";
 import { applyListStyle } from "@/lib/quire/lists";
 import type { ListKind } from "@/lib/quire/lists";
@@ -735,6 +736,7 @@ export function QuireApp() {
 
   function closeNote(id: string) {
     const meta = notesRef.current.find((n) => n.id === id);
+    const fromFocus = view === "focus";
     const run = () => {
       // Move to the bin instead of deleting: the file stays on disk until the bin
       // entry is purged, and Restore brings the sheet back with its file name.
@@ -746,12 +748,22 @@ export function QuireApp() {
       sessions.delete(id);
       dropUrls(id);
       forgetCard(id);
+      const metaById = new Map(notesRef.current.map((note) => [note.id, note]));
+      const neighbour = neighbourAfterClose(
+        visibleBoardOrder(orderRef.current, metaById, sort),
+        id,
+      );
       const nextOrder = orderRef.current.filter((item) => item !== id);
       setNotes((list) => list.filter((item) => item.id !== id));
       setOrder(nextOrder);
       if (activeRef.current === id) {
-        setActiveId(nextOrder[0] ?? null);
-        toBoard();
+        // Deleting the open sheet stays in the editor on the neighbouring card.
+        // The board is only for Back, Escape, or an empty desk.
+        if (fromFocus && neighbour) activate(neighbour);
+        else {
+          setActiveId(neighbour);
+          toBoard();
+        }
       }
       setTick((n) => n + 1);
     };
@@ -1815,14 +1827,7 @@ export function QuireApp() {
   if (search && activeId) {
     for (const block of search.byNote.get(activeId)?.blocks ?? []) searchHits.set(block.blockId, block.ranges);
   }
-  const visible = order.slice();
-  if (sort === "recent") visible.sort((a, b) => (metaById.get(b)?.edited ?? 0) - (metaById.get(a)?.edited ?? 0));
-  if (sort === "title") visible.sort((a, b) => (metaById.get(a)?.title ?? "").localeCompare(metaById.get(b)?.title ?? ""));
-  // Pinned cards float to the top of whichever order is selected. Array#sort is stable,
-  // so the selected order is preserved inside each group.
-  visible.sort(
-    (a, b) => Number(metaById.get(b)?.pinned === true) - Number(metaById.get(a)?.pinned === true),
-  );
+  const visible = visibleBoardOrder(order, metaById, sort);
   // The board is always sorted (Last edited or Title), so cards are not dragged
   // into a hand-kept order any more.
   const canReorder = false;
