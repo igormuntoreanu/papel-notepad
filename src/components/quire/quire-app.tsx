@@ -140,7 +140,10 @@ export function QuireApp() {
   const [dragOverlay, setDragOverlay] = useState(false);
   const [lastBinnedAt, setLastBinnedAt] = useState<number | null>(null);
   const [diskChanged, setDiskChanged] = useState(false);
+  const diskChangedRef = useRef(false);
+  const forceFolderWriteRef = useRef(false);
   const lastMtimeRef = useRef<number | null>(null);
+  diskChangedRef.current = diskChanged;
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [folderName, setFolderName] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState<string | null>(null);
@@ -202,9 +205,32 @@ export function QuireApp() {
     return { ext, data: s.export_bytes() };
   }
 
+  async function readDiskMtime(dir: FolderDir, name: string): Promise<number | null> {
+    const bridge = desktopBridge();
+    const path = folderPathOf(dir);
+    if (!bridge?.fileMtime || !path) return null;
+    try {
+      return await bridge.fileMtime(path, name);
+    } catch {
+      return null;
+    }
+  }
+
   async function writeNoteToFolder(meta: NoteMeta, s: Session, prevDisk?: string): Promise<string | null> {
     const dir = folderRef.current;
     if (!dir || !folderOkRef.current) return null;
+    const active = meta.id === activeRef.current;
+    // An external edit is still waiting for Reload or an explicit save. Writing now
+    // would rename or replace that file with the copy Papel still has in memory.
+    if (active && diskChangedRef.current && !forceFolderWriteRef.current) return prevDisk ?? meta.diskName ?? null;
+    if (active && prevDisk && !forceFolderWriteRef.current) {
+      const mtime = await readDiskMtime(dir, prevDisk);
+      if (mtime != null && lastMtimeRef.current != null && mtime > lastMtimeRef.current + 1500) {
+        diskChangedRef.current = true;
+        setDiskChanged(true);
+        return prevDisk;
+      }
+    }
     const { ext, data } = notePayload(s, meta);
     const used = new Set(
       notesRef.current.filter((n) => n.id !== meta.id && n.diskName).map((n) => n.diskName!.toLowerCase()),
@@ -214,6 +240,11 @@ export function QuireApp() {
       if (prevDisk && prevDisk !== name) await renameFolderFile(dir, prevDisk, name, data);
       else await writeFolderFile(dir, name, data);
       s.mark_clean();
+      if (active) {
+        const mtime = await readDiskMtime(dir, name);
+        if (mtime != null) lastMtimeRef.current = mtime;
+        forceFolderWriteRef.current = false;
+      }
       return name;
     } catch {
       setMessage("Could not write to the sync folder.");
@@ -346,14 +377,16 @@ export function QuireApp() {
     return () => mq.removeEventListener("change", sync);
   }, [followSystemTheme]);
 
+  const activeDiskName = notes.find((n) => n.id === activeId)?.diskName ?? null;
+
   useEffect(() => {
     const bridge = desktopBridge();
-    const activeNote = notes.find((n) => n.id === activeId);
     const dir = folderRef.current;
     setDiskChanged(false);
+    diskChangedRef.current = false;
     lastMtimeRef.current = null;
-    if (!bridge?.fileMtime || !dir || !activeNote?.diskName || !folderPath) return;
-    const fileName = activeNote.diskName;
+    if (!bridge?.fileMtime || !dir || !activeDiskName || !folderPath) return;
+    const fileName = activeDiskName;
     let cancelled = false;
     const check = () => {
       void bridge
@@ -363,6 +396,7 @@ export function QuireApp() {
           if (lastMtimeRef.current === null) {
             lastMtimeRef.current = mtime;
           } else if (mtime > lastMtimeRef.current + 1500) {
+            diskChangedRef.current = true;
             setDiskChanged(true);
           }
         })
@@ -376,7 +410,7 @@ export function QuireApp() {
       window.removeEventListener("focus", check);
       window.clearInterval(interval);
     };
-  }, [activeId, notes, folderPath]);
+  }, [activeId, activeDiskName, folderPath]);
 
   // Ctrl + wheel zooms the sheet like a document viewer. A plain wheel keeps
   // scrolling, and the listener only swallows the gesture over the page so the board
@@ -1001,6 +1035,12 @@ export function QuireApp() {
         download(name, s.export_bytes(), mimeForExtension(as));
         s.mark_clean();
         createVersion(id, true);
+        // Ctrl+S is an explicit choice to keep this sheet, including over an external edit.
+        if (id === activeRef.current && diskChangedRef.current) {
+          forceFolderWriteRef.current = true;
+          diskChangedRef.current = false;
+          setDiskChanged(false);
+        }
         setMessage(`Saved ${name}`);
         setTick((n) => n + 1);
       } catch (err) {
@@ -1013,9 +1053,59 @@ export function QuireApp() {
       download(name, toPapel(s, meta.looks ?? {}), "application/json");
       s.mark_clean();
       createVersion(id, true);
+      if (id === activeRef.current && diskChangedRef.current) {
+        forceFolderWriteRef.current = true;
+        diskChangedRef.current = false;
+        setDiskChanged(false);
+      }
       setMessage(`Saved ${name}`);
       setTick((n) => n + 1);
     }
+  }
+
+  function reloadActiveFromDisk() {
+    const id = activeRef.current;
+    const meta = id ? notesRef.current.find((n) => n.id === id) : null;
+    const dir = folderRef.current;
+    if (!id || !meta?.diskName || !dir) return;
+    const diskName = meta.diskName;
+    void dir
+      .getFileHandle(diskName)
+      .then((handle) => handle.getFile())
+      .then(async (file) => {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const fresh = createSession();
+        const looks: Record<string, BlockLook> = {};
+        const lower = diskName.toLowerCase();
+        if (lower.endsWith(".papel") || lower.endsWith(".quire")) {
+          if (!fromPapel(fresh, bytes, looks)) {
+            showAlert(`${diskName} is not a Papel file.`);
+            return;
+          }
+        } else {
+          const opened = fresh.open_bytes(bytes);
+          if (opened.startsWith("err:")) {
+            showAlert(opened.slice(4));
+            return;
+          }
+        }
+        fresh.mark_clean();
+        sessions.set(id, fresh);
+        forgetCard(id);
+        setNotes((list) =>
+          list.map((n) => (n.id === id ? { ...n, looks: Object.keys(looks).length ? looks : undefined } : n)),
+        );
+        syncAutoTitle(id);
+        setSel({ blockId: fresh.first_text_id(), start: 0, end: 0 });
+        diskChangedRef.current = false;
+        setDiskChanged(false);
+        const mtime = await readDiskMtime(dir, diskName);
+        lastMtimeRef.current = mtime ?? file.lastModified ?? Date.now();
+        setMessage("Reloaded sheet from disk");
+        setCardTick((n) => n + 1);
+        bump();
+      })
+      .catch(() => showAlert("Could not reload file from disk."));
   }
 
   /**
@@ -1751,6 +1841,34 @@ export function QuireApp() {
         else searchRef.current?.focus();
         return;
       }
+      // These shortcuts are advertised on the board as well as inside a sheet.
+      // The focus-only return below used to swallow them until a sheet was open.
+      if (meta && key === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (meta && key === "p") {
+        e.preventDefault();
+        window.print();
+        return;
+      }
+      if (meta && e.key === "\\") {
+        e.preventDefault();
+        setSideCollapsed((v) => !v);
+        return;
+      }
+      if (meta && e.shiftKey && key === "t") {
+        const bridge = desktopBridge();
+        if (bridge?.setAlwaysOnTop && bridge.isAlwaysOnTop) {
+          e.preventDefault();
+          void bridge.isAlwaysOnTop().then((on) => {
+            void bridge.setAlwaysOnTop?.(!on);
+            setMessage(!on ? "Pinned window on top" : "Unpinned window from top");
+          });
+        }
+        return;
+      }
       if (view !== "focus") return;
       if (meta && key === "s") {
         e.preventDefault();
@@ -1873,33 +1991,6 @@ export function QuireApp() {
           toggleFlag(flag);
           return;
         }
-      }
-      if (meta && key === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      if (meta && key === "p") {
-        e.preventDefault();
-        if (view === "focus") window.print();
-        else setPaletteOpen((v) => !v);
-        return;
-      }
-      if (meta && e.key === "\\") {
-        e.preventDefault();
-        setSideCollapsed((v) => !v);
-        return;
-      }
-      if (meta && e.shiftKey && key === "t") {
-        const bridge = desktopBridge();
-        if (bridge?.setAlwaysOnTop && bridge.isAlwaysOnTop) {
-          e.preventDefault();
-          void bridge.isAlwaysOnTop().then((on) => {
-            void bridge.setAlwaysOnTop?.(!on);
-            setMessage(!on ? "Pinned window on top" : "Unpinned window from top");
-          });
-        }
-        return;
       }
       if (e.key === "F5") {
         e.preventDefault();
@@ -2147,16 +2238,6 @@ export function QuireApp() {
     : null;
 
   const paletteItems: PaletteItem[] = [
-    ...allVisible.map((id) => {
-      const m = metaById.get(id);
-      return {
-        id: `note:${id}`,
-        label: m?.title ?? "Untitled",
-        group: "Sheet" as const,
-        hint: m?.pinned ? "Pinned" : undefined,
-        run: () => activate(id),
-      };
-    }),
     { id: "act:new", label: "New sheet", group: "Action", shortcut: "Ctrl+N", run: createNote },
     { id: "act:board", label: "Go to Board", group: "Action", shortcut: "Esc", run: toBoard },
     { id: "act:side", label: sideCollapsed ? "Show sheet list" : "Hide sheet list", group: "Action", shortcut: "Ctrl+\\", run: () => setSideCollapsed((v) => !v) },
@@ -2179,6 +2260,16 @@ export function QuireApp() {
         setSkin(s.id);
       },
     })),
+    ...allVisible.map((id) => {
+      const m = metaById.get(id);
+      return {
+        id: `note:${id}`,
+        label: m?.title ?? "Untitled",
+        group: "Sheet" as const,
+        hint: m?.pinned ? "Pinned" : undefined,
+        run: () => activate(id),
+      };
+    }),
   ];
 
   const sheetActions: SheetActions = {
@@ -2554,24 +2645,7 @@ export function QuireApp() {
                 zoom={zoom}
                 sideCollapsed={sideCollapsed}
                 diskChanged={diskChanged}
-                onReloadFromDisk={() => {
-                  const dir = folderRef.current;
-                  if (!dir || !note.diskName) return;
-                  void dir
-                    .getFileHandle(note.diskName)
-                    .then((h) => h.getFile())
-                    .then(async (file) => {
-                      const text = await file.text();
-                      const bid = session.first_text_id();
-                      const cur = session.text_of(bid);
-                      session.edit(bid, 0, cur.length, text, false);
-                      setDiskChanged(false);
-                      lastMtimeRef.current = Date.now();
-                      setMessage("Reloaded sheet from disk");
-                      bump();
-                    })
-                    .catch(() => showAlert("Could not reload file from disk."));
-                }}
+                onReloadFromDisk={reloadActiveFromDisk}
                 savePath={
                   folderPath
                     ? joinSavePath(
