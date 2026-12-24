@@ -247,6 +247,28 @@ pub fn desktop_list_files(
 }
 
 #[tauri::command]
+pub fn desktop_file_mtime(
+    folders: tauri::State<'_, Folders>,
+    dir_id: String,
+    name: String,
+) -> Result<Option<u64>, String> {
+    let dir = folders.resolve(&dir_id)?;
+    let path = child(&dir, &name)?;
+    match std::fs::metadata(&path) {
+        Ok(meta) => {
+            let ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
+            Ok(ms)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[tauri::command]
 pub fn desktop_save_file(
     app: tauri::AppHandle,
     name: String,

@@ -44,6 +44,16 @@ export interface DesktopBridge {
   /** Open an http(s) URL in the OS default browser. */
   openUrl?(url: string): Promise<void>;
 
+  /** Toggle always-on-top pinning for the desktop window. */
+  setAlwaysOnTop?(pinned: boolean): Promise<void>;
+  isAlwaysOnTop?(): Promise<boolean>;
+
+  /** Open another Papel window (optionally focused on a file path). */
+  openNewWindow?(path?: string): Promise<void>;
+
+  /** Last-modified unix timestamp (ms) of a file in a granted folder, or null. */
+  fileMtime?(dirId: string, name: string): Promise<number | null>;
+
   /**
    * Move this window into a fraction of the monitor work area.
    * Present on the desktop shell; absent in the browser and in older stubs.

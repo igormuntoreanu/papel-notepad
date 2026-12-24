@@ -8,6 +8,8 @@ import {
   ImagePlus,
   Italic,
   List,
+  PanelLeftClose,
+  PanelLeftOpen,
   Redo2,
   Save,
   Search,
@@ -155,6 +157,14 @@ export type SheetActions = {
   style: (blockId: number, style: StyleId) => void;
   /** Sets the font of the selected lines (or the caret line) - per line via the core, or per block. */
   font: (blockId: number, font: FontId) => void;
+  /** Markdown export / copy, print, templates, checklist cleanup, side toggle. */
+  copyMarkdown: () => void;
+  exportMarkdown: () => void;
+  printSheet: () => void;
+  saveTemplate: () => void;
+  moveCheckedBottom: () => void;
+  clearChecked: () => void;
+  toggleSide: () => void;
 };
 
 /**
@@ -243,6 +253,9 @@ export function Sheet({
   skin,
   zoom,
   savePath,
+  sideCollapsed,
+  diskChanged,
+  onReloadFromDisk,
 }: {
   note: NoteMeta;
   session: Session;
@@ -290,8 +303,13 @@ export function Sheet({
   actions: SheetActions;
   /** Where this sheet is written on disk, or null before a folder is linked. */
   savePath: string | null;
+  sideCollapsed: boolean;
+  diskChanged: boolean;
+  onReloadFromDisk: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const [imgSize, setImgSize] = useState<Record<number, "s" | "m" | "full">>({});
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const torn = edge === "torn";
   const outline = outlineOf(session);
   const noSel = !styles.hasSelection;
@@ -361,6 +379,16 @@ export function Sheet({
           <div className="sheet-title-row">
             <button
               type="button"
+              className="tool sheet-side-toggle"
+              onClick={actions.toggleSide}
+              aria-label={sideCollapsed ? "Show sheet list" : "Hide sheet list"}
+              aria-pressed={!sideCollapsed}
+              title={sideCollapsed ? "Show sheet list (Ctrl+\\)" : "Hide sheet list (Ctrl+\\)"}
+            >
+              {sideCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            </button>
+            <button
+              type="button"
               className="tool sheet-board"
               onClick={actions.back}
               aria-label="Back to board"
@@ -397,8 +425,22 @@ export function Sheet({
                 </button>
               </h2>
             )}
-            {session.is_dirty() && <span className="dirty" role="img" aria-label="Unsaved" title="Not saved to a file" />}
+            <span
+              className={session.is_dirty() ? "save-state is-dirty" : "save-state"}
+              role="status"
+              title={session.is_dirty() ? "Unsaved changes (Ctrl+S to save)" : "Saved"}
+            >
+              {session.is_dirty() ? "Unsaved" : "Saved"}
+            </span>
           </div>
+          {diskChanged && (
+            <div className="disk-banner" role="status">
+              <span>This file changed on disk outside Papel.</span>
+              <button type="button" className="btn" onClick={onReloadFromDisk}>
+                Reload from disk
+              </button>
+            </div>
+          )}
           {savePath && (
             <p className="sheet-path" title={savePath}>
               {savePath}
@@ -556,26 +598,49 @@ export function Sheet({
                   ariaLabel="Lists"
                   title="Lists: bullet, 1., 1) or a."
                   label={<List />}
-                  items={(
-                    [
-                      ["bullet", "Bullet •"],
-                      ["dot", "Numbered 1."],
-                      ["paren", "Numbered 1)"],
-                      ["letter", "Lettered a."],
-                      ["check", "Checklist [ ]"],
-                    ] as [ListKind, string][]
-                  ).map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      className="menu-item"
-                      role="menuitem"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => actions.list(kind)}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                  items={
+                    <>
+                      {(
+                        [
+                          ["bullet", "Bullet •"],
+                          ["dot", "Numbered 1."],
+                          ["paren", "Numbered 1)"],
+                          ["letter", "Lettered a."],
+                          ["check", "Checklist [ ]"],
+                        ] as [ListKind, string][]
+                      ).map(([kind, label]) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          className="menu-item"
+                          role="menuitem"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => actions.list(kind)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      <div className="menu-sep" role="separator" />
+                      <button
+                        type="button"
+                        className="menu-item"
+                        role="menuitem"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={actions.moveCheckedBottom}
+                      >
+                        Move checked to bottom
+                      </button>
+                      <button
+                        type="button"
+                        className="menu-item"
+                        role="menuitem"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={actions.clearChecked}
+                      >
+                        Clear checked items
+                      </button>
+                    </>
+                  }
                 />
                 <DropMenu
                   className="tool"
@@ -773,9 +838,22 @@ export function Sheet({
                 <>
                   {saveExts.map((ext) => (
                     <button key={ext} type="button" className="menu-item" role="menuitem" onClick={() => actions.save(ext)}>
-                      Save as .{ext}
+                      <span>Save as .{ext}</span>
                     </button>
                   ))}
+                  <button type="button" className="menu-item" role="menuitem" onClick={actions.exportMarkdown}>
+                    <span>Export as Markdown (.md)</span>
+                  </button>
+                  <button type="button" className="menu-item" role="menuitem" onClick={actions.copyMarkdown}>
+                    <span>Copy as Markdown</span>
+                  </button>
+                  <button type="button" className="menu-item" role="menuitem" onClick={actions.printSheet}>
+                    <span>Print / Save as PDF…</span>
+                    <kbd className="menu-kbd">Ctrl+P</kbd>
+                  </button>
+                  <button type="button" className="menu-item" role="menuitem" onClick={actions.saveTemplate}>
+                    <span>Save as template…</span>
+                  </button>
                   <div className="menu-sep" role="separator" />
                   <p className="menu-heading" role="presentation">Encoding</p>
                   {ENCODINGS.map(([id, label]) => {
@@ -836,21 +914,55 @@ export function Sheet({
           <div className="page" data-pattern={pattern} data-wrap={note.wrap ? "on" : "off"}>
             {outline.map((item, index, all) =>
               item.kind === "image" ? (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  className={selectedImage === item.id ? "picture is-selected" : "picture"}
-                  aria-label="Pasted image. Press Delete to remove."
-                  onClick={() => setSelectedImage(item.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Backspace" || e.key === "Delete") {
-                      e.preventDefault();
-                      actions.deleteImage(item.id);
-                    }
-                  }}
+                  className={selectedImage === item.id ? "picture-box is-selected" : "picture-box"}
+                  data-img-size={imgSize[item.id] ?? "full"}
                 >
-                  <img src={imageUrl(note.id, item.id, session)} alt="" />
-                </button>
+                  <button
+                    type="button"
+                    className={selectedImage === item.id ? "picture is-selected" : "picture"}
+                    aria-label="Pasted image. Press Delete to remove or double-click to enlarge."
+                    onClick={() => setSelectedImage(item.id)}
+                    onDoubleClick={() => setLightboxUrl(imageUrl(note.id, item.id, session))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Backspace" || e.key === "Delete") {
+                        e.preventDefault();
+                        actions.deleteImage(item.id);
+                      }
+                    }}
+                  >
+                    <img src={imageUrl(note.id, item.id, session)} alt="" />
+                  </button>
+                  {selectedImage === item.id && (
+                    <div className="picture-bar" role="toolbar" aria-label="Image size and actions">
+                      {(["s", "m", "full"] as const).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          className={(imgSize[item.id] ?? "full") === sz ? "btn is-on" : "btn"}
+                          onClick={() => setImgSize((prev) => ({ ...prev, [item.id]: sz }))}
+                        >
+                          {sz === "s" ? "S" : sz === "m" ? "M" : "Full"}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setLightboxUrl(imageUrl(note.id, item.id, session))}
+                      >
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        className="btn danger"
+                        onClick={() => actions.deleteImage(item.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : item.kind === "table" ? (
                 <TableBlock
                   key={item.id}
@@ -898,6 +1010,20 @@ export function Sheet({
           </div>
         </div>
       </div>
+      {lightboxUrl && (
+        <div
+          className="modal-back lightbox-back"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Image preview"
+          onClick={() => setLightboxUrl(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setLightboxUrl(null);
+          }}
+        >
+          <img src={lightboxUrl} alt="Full-size pasted image" className="lightbox-img" onClick={(e) => e.stopPropagation()} />
+        </div>
+      )}
     </section>
   );
 }
@@ -948,7 +1074,14 @@ function FindBar({ find }: { find: FindState }) {
         onChange={(e) => find.setRepl(e.target.value)}
         onKeyDown={onFindKey}
       />
-      <button type="button" className="tool" aria-pressed={find.matchCase} title="Match case" onClick={() => find.setMatchCase(!find.matchCase)}>
+      <button
+        type="button"
+        className="tool"
+        aria-label="Match case"
+        aria-pressed={find.matchCase}
+        title="Match case"
+        onClick={() => find.setMatchCase(!find.matchCase)}
+      >
         Aa
       </button>
       <button
