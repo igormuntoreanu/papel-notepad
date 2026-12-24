@@ -121,6 +121,62 @@ delete FIXES.id;
 
 const DELIMITER = /[\s.,!?;:)\]}"]/;
 const WORD = /[A-Za-z']+$/;
+const CUSTOM_KEY = "papel:autocorrect-custom";
+
+export type AutocorrectCustom = {
+  ignored: string[];
+  fixes: Record<string, string>;
+};
+
+let cachedCustom: AutocorrectCustom | null = null;
+
+export function loadAutocorrectCustom(): AutocorrectCustom {
+  if (cachedCustom) return cachedCustom;
+  if (typeof localStorage === "undefined") {
+    cachedCustom = { ignored: [], fixes: {} };
+    return cachedCustom;
+  }
+  try {
+    const raw = localStorage.getItem(CUSTOM_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AutocorrectCustom>;
+      cachedCustom = {
+        ignored: Array.isArray(parsed.ignored)
+          ? parsed.ignored.map((w) => String(w).toLowerCase()).filter(Boolean)
+          : [],
+        fixes:
+          parsed.fixes && typeof parsed.fixes === "object"
+            ? Object.fromEntries(
+                Object.entries(parsed.fixes).map(([k, v]) => [k.toLowerCase(), String(v)]),
+              )
+            : {},
+      };
+      return cachedCustom;
+    }
+  } catch {
+    /* ignore corrupt storage */
+  }
+  cachedCustom = { ignored: [], fixes: {} };
+  return cachedCustom;
+}
+
+export function saveAutocorrectCustom(next: AutocorrectCustom): void {
+  cachedCustom = {
+    ignored: [...new Set(next.ignored.map((w) => w.trim().toLowerCase()).filter(Boolean))],
+    fixes: Object.fromEntries(
+      Object.entries(next.fixes)
+        .map(([k, v]) => [k.trim().toLowerCase(), v.trim()] as const)
+        .filter(([k, v]) => k.length > 0 && v.length > 0),
+    ),
+  };
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(CUSTOM_KEY, JSON.stringify(cachedCustom));
+    } catch {
+      /* ignore quota */
+    }
+  }
+}
 
 export type Correction = { start: number; end: number; replacement: string };
 
@@ -146,9 +202,12 @@ export function correctionAt(text: string, caret: number): Correction | null {
   const start = caret - 1 - word.length;
   const lead = start > 0 ? text[start - 1]! : " ";
   if (!/[\s("[{]/.test(lead)) return null;
-  const fix = FIXES[word.toLowerCase()];
+  const lower = word.toLowerCase();
+  const custom = loadAutocorrectCustom();
+  if (custom.ignored.includes(lower)) return null;
+  const fix = custom.fixes[lower] ?? FIXES[lower];
   if (!fix) return null;
-  const replacement = word.toLowerCase() === "i" || word.toLowerCase().startsWith("i'") ? fix : matchCase(word, fix);
+  const replacement = lower === "i" || lower.startsWith("i'") ? fix : matchCase(word, fix);
   if (replacement === word) return null;
   // Include the delimiter so undoing the fix restores "teh " (not "teh") and
   // leaves the caret after the space — typing "x" then yields "teh x".

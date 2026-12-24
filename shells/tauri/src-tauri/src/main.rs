@@ -147,6 +147,7 @@ fn main() {
             folders::desktop_write_file,
             folders::desktop_remove_file,
             folders::desktop_list_files,
+            folders::desktop_file_mtime,
             folders::desktop_save_file,
             opened::desktop_take_opened_files,
             opened::desktop_read_opened_file,
@@ -157,6 +158,9 @@ fn main() {
             window::desktop_close,
             window::desktop_start_dragging,
             window::desktop_can_snap,
+            window::desktop_set_always_on_top,
+            window::desktop_is_always_on_top,
+            window::desktop_open_new_window,
             window::desktop_open_url,
             window::desktop_snap,
         ])

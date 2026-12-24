@@ -148,6 +148,30 @@ pub fn desktop_can_snap() -> bool {
 }
 
 #[tauri::command]
+pub fn desktop_set_always_on_top(app: AppHandle, pinned: bool) -> Result<(), String> {
+    main_window(&app)?
+        .set_always_on_top(pinned)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_is_always_on_top(app: AppHandle) -> Result<bool, String> {
+    main_window(&app)?
+        .is_always_on_top()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_open_new_window(path: Option<String>) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new(exe);
+    if let Some(file_path) = path.filter(|p| !p.trim().is_empty()) {
+        cmd.arg(file_path);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn desktop_open_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !is_safe_http_url(trimmed) {

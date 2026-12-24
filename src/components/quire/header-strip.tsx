@@ -1,10 +1,12 @@
 import {
   ChevronDown,
+  Command,
   FilePlus,
   FolderOpen,
   FolderSync,
   LayoutGrid,
   Minus,
+  Pin,
   Search,
   Settings2,
   X,
@@ -52,6 +54,7 @@ const HEADER_CLIP = tornClip("papel-header", 5, { bottom: true }, 40);
 const RESIZE_EDGES: ResizeDirection[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 const NO_DRAG_SELECTOR =
   ".strip-no-drag, button, input, select, textarea, a, label, [role='menu'], [role='menuitem']";
+const CORE_SKIN_IDS = new Set<SkinId>(["sulphite", "paper", "ink", "carbon", "blueprint", "terminal"]);
 
 export type SwitchItem = { id: string; title: string; dirty: boolean };
 
@@ -72,8 +75,15 @@ export function HeaderStrip({
   onOpen,
   skin,
   setSkin,
+  followSystemTheme,
+  setFollowSystemTheme,
   autocorrect,
   setAutocorrect,
+  onOpenAutocorrect,
+  onOpenPalette,
+  searchSummary,
+  onClearSearch,
+  selectionWords,
   lastBackup,
   onExportZip,
   onImportBackup,
@@ -83,7 +93,6 @@ export function HeaderStrip({
   onPickFolder,
   session,
   metrics,
-  message,
   total,
   unsaved,
   binCount,
@@ -109,8 +118,15 @@ export function HeaderStrip({
   onOpen: () => void;
   skin: SkinId;
   setSkin: (v: SkinId) => void;
+  followSystemTheme: boolean;
+  setFollowSystemTheme: (v: boolean) => void;
   autocorrect: boolean;
   setAutocorrect: (v: boolean) => void;
+  onOpenAutocorrect: () => void;
+  onOpenPalette: () => void;
+  searchSummary: string | null;
+  onClearSearch: () => void;
+  selectionWords: number;
   lastBackup: string | null;
   onExportZip: () => void;
   onImportBackup: () => void;
@@ -120,7 +136,6 @@ export function HeaderStrip({
   onPickFolder: () => void;
   session: Session | null;
   metrics: ArrayLike<number>;
-  message: string;
   total: number;
   unsaved: number;
   binCount: number;
@@ -137,6 +152,8 @@ export function HeaderStrip({
 
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [maximized, setMaximized] = useState(false);
+  const [pinnedOnTop, setPinnedOnTop] = useState(false);
+  const [moreSkins, setMoreSkins] = useState(!CORE_SKIN_IDS.has(skin));
   const [snapAllowed, setSnapAllowed] = useState(display !== "wayland");
   const [snapOpen, setSnapOpen] = useState(false);
   const [snapBox, setSnapBox] = useState({ top: 0, right: 8 });
@@ -250,13 +267,8 @@ export function HeaderStrip({
       if (snapOpen && !onPanel) armSnapClose();
     };
     window.addEventListener("pointermove", onMove);
-    // :hover still matches on WebKitGTK when pointer events do not reach the button.
-    const poll = window.setInterval(() => {
-      if (maxBtnRef.current?.matches(":hover")) armSnapOpen();
-    }, 120);
     return () => {
       window.removeEventListener("pointermove", onMove);
-      window.clearInterval(poll);
     };
   }, [canSnap, snapOpen]);
 
@@ -283,6 +295,14 @@ export function HeaderStrip({
     void bridge.isMaximized().then((v) => {
       if (!cancelled) setMaximized(v);
     });
+    if (typeof bridge.isAlwaysOnTop === "function") {
+      void bridge
+        .isAlwaysOnTop()
+        .then((v) => {
+          if (!cancelled) setPinnedOnTop(Boolean(v));
+        })
+        .catch(() => undefined);
+    }
     if (typeof bridge.canSnap === "function") {
       void bridge
         .canSnap()
@@ -352,8 +372,25 @@ export function HeaderStrip({
           <Search aria-hidden="true" />
         </button>
       </span>
+      {searchSummary && (
+        <span className="search-pill" role="status">
+          <span>{searchSummary}</span>
+          <button
+            type="button"
+            className="search-pill-clear"
+            aria-label="Clear search"
+            title="Clear search (Escape)"
+            onClick={onClearSearch}
+          >
+            <X aria-hidden="true" />
+          </button>
+        </span>
+      )}
     </form>
   );
+
+  const coreSkins = SKINS.filter((item) => CORE_SKIN_IDS.has(item.id));
+  const extraSkins = SKINS.filter((item) => !CORE_SKIN_IDS.has(item.id));
 
   return (
     <header
@@ -419,6 +456,11 @@ export function HeaderStrip({
                   Ln {metrics[0]}, Col {metrics[1]}
                 </span>
                 <span title="Character count in this sheet">{metrics[3]} chars</span>
+                {selectionWords > 0 && (
+                  <span className="strip-sel-count" title="Words in current selection">
+                    {selectionWords} {selectionWords === 1 ? "word" : "words"} selected
+                  </span>
+                )}
                 <span className="strip-sep" aria-hidden="true">
                   |
                 </span>
@@ -439,11 +481,15 @@ export function HeaderStrip({
               </>
             )}
           </div>
-          {message && (
-            <span className="status-msg" role="status">
-              {message}
-            </span>
-          )}
+          <button
+            type="button"
+            className="tool strip-no-drag"
+            onClick={onOpenPalette}
+            aria-label="Command palette"
+            title="Command palette (Ctrl+K)"
+          >
+            <Command />
+          </button>
           <button
             type="button"
             className={`tool strip-no-drag${view === "board" ? " is-on" : ""}`}
@@ -483,20 +529,58 @@ export function HeaderStrip({
             items={
               <div className="settings">
                 <p className="menu-heading">Paper</p>
-                {SKINS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={item.id === skin ? "skin-card is-on" : "skin-card"}
-                    onClick={() => setSkin(item.id)}
-                  >
-                    <span className="swatch" data-skin={item.id} aria-hidden="true" />
-                    <span>
-                      <strong>{item.name}</strong>
-                      <em>{item.blurb}</em>
-                    </span>
-                  </button>
-                ))}
+                <div className="skin-grid" role="group" aria-label="Core paper skins">
+                  {coreSkins.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={item.id === skin ? "skin-tile is-on" : "skin-tile"}
+                      title={`${item.name} — ${item.blurb}`}
+                      aria-pressed={item.id === skin}
+                      onClick={() => setSkin(item.id)}
+                    >
+                      <span className="swatch" data-skin={item.id} aria-hidden="true" />
+                      <span>{item.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="menu-item menu-disclosure"
+                  data-keep-open="true"
+                  aria-expanded={moreSkins}
+                  onClick={() => setMoreSkins((v) => !v)}
+                >
+                  <span>{moreSkins ? "Hide extra papers" : "More papers (6)"}</span>
+                  <ChevronDown className={moreSkins ? "is-open" : undefined} aria-hidden="true" />
+                </button>
+                {moreSkins && (
+                  <div className="skin-grid" role="group" aria-label="Paper shop skins">
+                    {extraSkins.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={item.id === skin ? "skin-tile is-on" : "skin-tile"}
+                        title={`${item.name} — ${item.blurb}`}
+                        aria-pressed={item.id === skin}
+                        onClick={() => setSkin(item.id)}
+                      >
+                        <span className="swatch" data-skin={item.id} aria-hidden="true" />
+                        <span>{item.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={followSystemTheme}
+                  className={followSystemTheme ? "menu-item is-on" : "menu-item"}
+                  onClick={() => setFollowSystemTheme(!followSystemTheme)}
+                >
+                  <span className="check" aria-hidden="true">{followSystemTheme ? "✓" : ""}</span>
+                  Follow system light / dark
+                </button>
                 <div className="menu-sep" role="separator" />
                 <button
                   type="button"
@@ -508,20 +592,24 @@ export function HeaderStrip({
                   <span className="check" aria-hidden="true">{autocorrect ? "✓" : ""}</span>
                   Autocorrect English typos
                 </button>
+                <button type="button" className="menu-item" onClick={onOpenAutocorrect}>
+                  Custom autocorrect dictionary…
+                </button>
                 <label className="menu-field">
                   <span>Board order</span>
                   <span className="field-box select-box">
                     <select value={sort} onChange={(e) => setSort(e.target.value as SortMode)}>
-                      <option value="title">Title</option>
                       <option value="recent">Last edited</option>
+                      <option value="title">Title</option>
+                      <option value="tab">Tab colour</option>
+                      <option value="manual">Manual (drag)</option>
                     </select>
                     <ChevronDown aria-hidden="true" />
                   </span>
                 </label>
                 {session && (
-                  <>
-                    <div className="menu-sep" role="separator" />
-                    <p className="menu-heading">This sheet's file</p>
+                  <details className="menu-details">
+                    <summary>Advanced file options</summary>
                     <label className="menu-field">
                       <span>Encoding</span>
                       <span className="field-box select-box">
@@ -560,16 +648,16 @@ export function HeaderStrip({
                         <ChevronDown aria-hidden="true" />
                       </span>
                     </label>
-                  </>
+                  </details>
                 )}
                 <div className="menu-sep" role="separator" />
                 <p className="menu-heading">History</p>
                 <button type="button" className="menu-item" onClick={onOpenBin}>
-                  Bin… ({binCount})
+                  <span>Bin… ({binCount})</span>
                 </button>
                 {session && (
                   <button type="button" className="menu-item" onClick={onOpenHistory}>
-                    Version history… ({versionCount})
+                    <span>Version history… ({versionCount})</span>
                   </button>
                 )}
                 <div className="menu-sep" role="separator" />
@@ -604,6 +692,22 @@ export function HeaderStrip({
           />
           {isDesktop && bridge && (
             <div className="win-controls strip-no-drag" role="group" aria-label="Window">
+              {typeof bridge.setAlwaysOnTop === "function" && (
+                <button
+                  type="button"
+                  className={pinnedOnTop ? "win-btn is-on" : "win-btn"}
+                  aria-label={pinnedOnTop ? "Unpin window from top" : "Keep window on top"}
+                  aria-pressed={pinnedOnTop}
+                  title={pinnedOnTop ? "Pinned on top (Ctrl+Shift+T)" : "Keep window on top (Ctrl+Shift+T)"}
+                  onClick={() => {
+                    const next = !pinnedOnTop;
+                    setPinnedOnTop(next);
+                    void bridge.setAlwaysOnTop?.(next).catch(() => setPinnedOnTop(!next));
+                  }}
+                >
+                  <Pin />
+                </button>
+              )}
               {platform !== "macos" && <span className="win-sep" aria-hidden="true" />}
               {platform !== "macos" && (
                 <button
@@ -682,7 +786,7 @@ export function HeaderStrip({
                       </div>
                     ))}
                   </div>,
-                  document.body,
+                  maxBtnRef.current?.closest(".desk") ?? document.body,
                 )}
               {platform !== "macos" && (
                 <button

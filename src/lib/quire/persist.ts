@@ -79,7 +79,13 @@ export type Persisted = {
   carbon?: Record<string, StoredVersion[]>;
 };
 
-export type SortMode = "recent" | "title";
+export type SortMode = "recent" | "title" | "tab" | "manual";
+
+export type NoteTemplate = {
+  id: string;
+  name: string;
+  text: string;
+};
 
 export type Prefs = {
   skin: SkinId;
@@ -88,6 +94,12 @@ export type Prefs = {
   sort: SortMode;
   /** ISO date of the last full-board backup export. */
   lastBackup?: string;
+  /** Collapse the left sheet list in Focus view for distraction-free writing. */
+  sideCollapsed?: boolean;
+  /** Automatically pair light/dark paper skins with the OS color scheme. */
+  followSystemTheme?: boolean;
+  /** Saved reusable note templates. */
+  templates?: NoteTemplate[];
   /** Display name of the linked sync folder (Chrome/Edge). */
   folderName?: string;
 };

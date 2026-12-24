@@ -1,5 +1,6 @@
 import { MoreHorizontal, Pin } from "lucide-react";
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { checklistStats } from "@/lib/quire/markdown-export";
 import { TABS, tabColor, tabName, type TabId } from "@/lib/quire/tabs";
 import { tiltOf, tornClip } from "@/lib/quire/torn";
 import { DropMenu } from "./drop-menu";
@@ -22,6 +23,8 @@ export type CardActions = {
   setTab: (id: string, tab: TabId | undefined) => void;
   /** Opens this sheet's version history. */
   history: (id: string) => void;
+  /** Opens this sheet in a new desktop window when available. */
+  openNewWindow?: (id: string) => void;
 };
 
 type Props = {
@@ -48,6 +51,7 @@ export const Board = memo(BoardView, (a, b) => a.stamp === b.stamp);
 
 function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReorder, actions, now, savePath }: Props) {
   const [dragging, setDragging] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [cols, setCols] = useState(1);
   const moved = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -80,6 +84,7 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
       }
       const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-card-id]");
       const target = el?.dataset.cardId;
+      setDropTarget(target && target !== id ? target : null);
       if (target && target !== id && target !== lastTarget) actions.reorder(id, target);
       lastTarget = target;
     };
@@ -87,6 +92,7 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       setDragging(null);
+      setDropTarget(null);
       // The click that ends a drag fires before this timeout; later clicks open cards normally.
       window.setTimeout(() => {
         moved.current = false;
@@ -94,6 +100,14 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+  }
+
+  function moveFocus(fromIndex: number, delta: number) {
+    const nextIndex = Math.min(Math.max(fromIndex + delta, 0), ids.length - 1);
+    const nextId = ids[nextIndex];
+    if (!nextId) return;
+    const btn = ref.current?.querySelector<HTMLButtonElement>(`[data-card-id="${CSS.escape(nextId)}"] .card-title button`);
+    btn?.focus();
   }
 
   const renderCard = (id: string, index: number) => {
@@ -113,9 +127,16 @@ function BoardView({ ids, notes, info, snippets, activeId, compact, edge, canReo
             last={index === ids.length - 1}
             canReorder={canReorder}
             dragging={dragging === id}
+            dropTarget={dropTarget === id}
             now={now}
             actions={actions}
             savePath={savePath(meta)}
+            onCardKey={(key) => {
+              if (key === "ArrowRight") moveFocus(index, 1);
+              else if (key === "ArrowLeft") moveFocus(index, -1);
+              else if (key === "ArrowDown") moveFocus(index, compact ? 1 : cols);
+              else if (key === "ArrowUp") moveFocus(index, compact ? -1 : -cols);
+            }}
             onPointerDown={(e) => startDrag(id, e)}
             onOpen={() => {
               if (moved.current) {
@@ -163,6 +184,7 @@ const NoteCard = memo(NoteCardView, (a, b) => {
     a.last === b.last &&
     a.canReorder === b.canReorder &&
     a.dragging === b.dragging &&
+    a.dropTarget === b.dropTarget &&
     a.now === b.now &&
     a.savePath === b.savePath &&
     x.preview === y.preview &&
@@ -186,9 +208,11 @@ function NoteCardView({
   last,
   canReorder,
   dragging,
+  dropTarget,
   now,
   actions,
   savePath,
+  onCardKey,
   onPointerDown,
   onOpen,
 }: {
@@ -202,9 +226,11 @@ function NoteCardView({
   last: boolean;
   canReorder: boolean;
   dragging: boolean;
+  dropTarget: boolean;
   now: number;
   actions: CardActions;
   savePath: string | null;
+  onCardKey: (key: string) => void;
   onPointerDown: (e: ReactPointerEvent) => void;
   onOpen: () => void;
 }) {
@@ -218,6 +244,8 @@ function NoteCardView({
   const bodyClip = torn ? { clipPath: tornClip(`${meta.id}:body`, 3, { top: true, bottom: true, left: false, right: false }, 18) } : undefined;
   const edited = relativeTime(meta.edited, now);
   const empty = !info.text.trim() && info.images === 0;
+  const checks = checklistStats(info.text);
+  const shortPath = savePath ? savePath.split(/[/\\]/).filter(Boolean).pop() ?? savePath : null;
 
   function commit(value: string) {
     actions.rename(meta.id, value);
@@ -226,7 +254,7 @@ function NoteCardView({
 
   return (
     <div
-      className={["card-wrap", active && "is-active", dragging && "is-dragging"].filter(Boolean).join(" ")}
+      className={["card-wrap", active && "is-active", dragging && "is-dragging", dropTarget && "is-drop-target"].filter(Boolean).join(" ")}
       data-card-id={meta.id}
       data-edge={edge}
       style={style}
@@ -269,9 +297,24 @@ function NoteCardView({
                     e.stopPropagation();
                     onOpen();
                   }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    setRenaming(true);
+                  onKeyDown={(e) => {
+                    if (e.key === "F2") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenaming(true);
+                    } else if (e.key === "Delete") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      actions.close(meta.id);
+                    } else if (
+                      e.key === "ArrowLeft" ||
+                      e.key === "ArrowRight" ||
+                      e.key === "ArrowUp" ||
+                      e.key === "ArrowDown"
+                    ) {
+                      e.preventDefault();
+                      onCardKey(e.key);
+                    }
                   }}
                 >
                   {meta.title}
@@ -285,12 +328,13 @@ function NoteCardView({
                 </span>
               )}
               {edited}
+              {shortPath && (
+                <span className="card-path" title={savePath ?? undefined}>
+                  {" · "}
+                  {shortPath}
+                </span>
+              )}
             </p>
-            {savePath && (
-              <p className="card-path" title={savePath}>
-                {savePath}
-              </p>
-            )}
           </div>
           {info.dirty && <span className="dirty" role="img" aria-label="Unsaved" title="Not saved to a file" />}
           <div onClick={(e) => e.stopPropagation()}>
@@ -302,10 +346,16 @@ function NoteCardView({
               items={
                 <>
                   <button type="button" className="menu-item" onClick={() => actions.open(meta.id)}>
-                    Open
+                    <span>Open</span>
                   </button>
+                  {actions.openNewWindow && (
+                    <button type="button" className="menu-item" onClick={() => actions.openNewWindow?.(meta.id)}>
+                      <span>Open in new window</span>
+                    </button>
+                  )}
                   <button type="button" className="menu-item" onClick={() => setRenaming(true)}>
-                    Rename
+                    <span>Rename</span>
+                    <kbd className="menu-kbd">F2</kbd>
                   </button>
                   <button type="button" className="menu-item" onClick={() => actions.newBelow(meta.id)}>
                     New below
@@ -397,6 +447,11 @@ function NoteCardView({
             <span className="kpi">
               <strong>{info.words}</strong> {info.words === 1 ? "word" : "words"}
             </span>
+            {checks.total > 0 && (
+              <span className="card-checks" title={`${checks.done} of ${checks.total} checklist items done`}>
+                {checks.done}/{checks.total} done
+              </span>
+            )}
             <span className="card-meta">
               {info.lines} {info.lines === 1 ? "line" : "lines"}
             </span>

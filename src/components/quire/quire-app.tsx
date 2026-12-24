@@ -4,7 +4,26 @@ import { createSession, type Session } from "@/lib/quire/engine";
 import { toggleBullets } from "@/lib/quire/blocks";
 import { findInNote, type NoteHits } from "@/lib/quire/note-search";
 import { FLAG, rangeHas, readMarks, type FlagName } from "@/lib/quire/marks";
-import { savePersisted, type Prefs, type SortMode, type StoredBinNote, type StoredVersion } from "@/lib/quire/persist";
+import {
+  savePersisted,
+  type NoteTemplate,
+  type Prefs,
+  type SortMode,
+  type StoredBinNote,
+  type StoredVersion,
+} from "@/lib/quire/persist";
+import {
+  blocksToMarkdown,
+  clearCheckedLines,
+  moveCheckedToBottom,
+  versionPreview,
+} from "@/lib/quire/markdown-export";
+import {
+  loadAutocorrectCustom,
+  saveAutocorrectCustom,
+} from "@/lib/quire/autocorrect";
+import { CommandPalette, type PaletteItem } from "./command-palette";
+import { Modal } from "./modal";
 import { ARCHIVE_EXT, archiveFileName, formatLastBackup, mergeArchive, parseArchive, zipBackupFileName } from "@/lib/quire/backup";
 import {
   canPickFolder,
@@ -45,7 +64,7 @@ import { neighbourAfterClose, visibleBoardOrder } from "@/lib/quire/board-order"
 import { FONT_CODES, STYLE_CODES, type BlockLook } from "@/lib/quire/typefaces";
 import { applyListStyle } from "@/lib/quire/lists";
 import type { ListKind } from "@/lib/quire/lists";
-import { isTabId, type TabId } from "@/lib/quire/tabs";
+import { isTabId, TABS, type TabId } from "@/lib/quire/tabs";
 import { pushVersion } from "@/lib/quire/versions";
 import {
   blankNote,
@@ -110,6 +129,18 @@ export function QuireApp() {
   const [zoom, setZoom] = useState(16);
   const [autocorrect, setAutocorrect] = useState(true);
   const [sort, setSort] = useState<SortMode>("recent");
+  const [tabFilter, setTabFilter] = useState<TabId | "pinned" | null>(null);
+  const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [followSystemTheme, setFollowSystemTheme] = useState(false);
+  const [templates, setTemplates] = useState<NoteTemplate[]>([]);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [autocorrectOpen, setAutocorrectOpen] = useState(false);
+  const [ignoredWordsText, setIgnoredWordsText] = useState("");
+  const [customFixesText, setCustomFixesText] = useState("");
+  const [dragOverlay, setDragOverlay] = useState(false);
+  const [lastBinnedAt, setLastBinnedAt] = useState<number | null>(null);
+  const [diskChanged, setDiskChanged] = useState(false);
+  const lastMtimeRef = useRef<number | null>(null);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [folderName, setFolderName] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState<string | null>(null);
@@ -243,6 +274,9 @@ export function QuireApp() {
         setOrder(data.order);
         setActiveId(data.activeId);
         setSkin(data.prefs.skin);
+        if (typeof data.prefs.sideCollapsed === "boolean") setSideCollapsed(data.prefs.sideCollapsed);
+        if (typeof data.prefs.followSystemTheme === "boolean") setFollowSystemTheme(data.prefs.followSystemTheme);
+        if (Array.isArray(data.prefs.templates)) setTemplates(data.prefs.templates);
         setZoom(data.prefs.zoom);
         setAutocorrect(data.prefs.autocorrect);
         setSort(data.prefs.sort);
@@ -290,6 +324,9 @@ export function QuireApp() {
         sort,
         lastBackup: lastBackup ?? undefined,
         folderName: folderName ?? undefined,
+        sideCollapsed,
+        followSystemTheme,
+        templates,
       };
       // A version at most every two minutes while a sheet is being edited.
       createVersion(activeId);
@@ -298,7 +335,48 @@ export function QuireApp() {
       });
     }, 400);
     return () => window.clearTimeout(handle);
-  }, [ready, notes, order, activeId, skin, zoom, autocorrect, sort, lastBackup, folderName, bin, versions, tick]);
+  }, [ready, notes, order, activeId, skin, zoom, autocorrect, sort, lastBackup, folderName, sideCollapsed, followSystemTheme, templates, bin, versions, tick]);
+
+  useEffect(() => {
+    if (!followSystemTheme || typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setSkin(mq.matches ? "blueprint" : "sulphite");
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, [followSystemTheme]);
+
+  useEffect(() => {
+    const bridge = desktopBridge();
+    const activeNote = notes.find((n) => n.id === activeId);
+    const dir = folderRef.current;
+    setDiskChanged(false);
+    lastMtimeRef.current = null;
+    if (!bridge?.fileMtime || !dir || !activeNote?.diskName || !folderPath) return;
+    const fileName = activeNote.diskName;
+    let cancelled = false;
+    const check = () => {
+      void bridge
+        .fileMtime?.(folderPath, fileName)
+        .then((mtime) => {
+          if (cancelled || mtime == null) return;
+          if (lastMtimeRef.current === null) {
+            lastMtimeRef.current = mtime;
+          } else if (mtime > lastMtimeRef.current + 1500) {
+            setDiskChanged(true);
+          }
+        })
+        .catch(() => undefined);
+    };
+    check();
+    window.addEventListener("focus", check);
+    const interval = window.setInterval(check, 8000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", check);
+      window.clearInterval(interval);
+    };
+  }, [activeId, notes, folderPath]);
 
   // Ctrl + wheel zooms the sheet like a document viewer. A plain wheel keeps
   // scrolling, and the listener only swallows the gesture over the page so the board
@@ -602,6 +680,87 @@ export function QuireApp() {
     setTick((n) => n + 1);
   }
 
+  function emptyBin() {
+    if (bin.length === 0) return;
+    setAckDelete(false);
+    setAsk({
+      title: `Empty bin (${bin.length} ${bin.length === 1 ? "sheet" : "sheets"})?`,
+      body: "Every sheet in the bin and its file in your sync folder will be permanently deleted. This cannot be undone.",
+      confirm: "Empty bin",
+      tone: "danger",
+      hardConfirm: true,
+      ackLabel: "Yes, permanently delete every sheet in the bin",
+      run: () => {
+        const dir = folderRef.current;
+        for (const entry of bin) {
+          if (entry.note.diskName && dir && folderOkRef.current) {
+            void removeFolderFile(dir, entry.note.diskName);
+          }
+        }
+        setBin([]);
+        setBinOpen(false);
+        setMessage("Bin emptied");
+        setTick((n) => n + 1);
+      },
+    });
+  }
+
+  function openAutocorrectEditor() {
+    const custom = loadAutocorrectCustom();
+    setIgnoredWordsText(custom.ignored.join(", "));
+    setCustomFixesText(
+      Object.entries(custom.fixes)
+        .map(([k, v]) => `${k} = ${v}`)
+        .join("\n"),
+    );
+    setAutocorrectOpen(true);
+  }
+
+  function saveAutocorrectEditor() {
+    const ignored = ignoredWordsText
+      .split(/[,\n]+/)
+      .map((w) => w.trim().toLowerCase())
+      .filter(Boolean);
+    const fixes: Record<string, string> = {};
+    for (const row of customFixesText.split("\n")) {
+      const idx = row.indexOf("=");
+      if (idx <= 0) continue;
+      const k = row.slice(0, idx).trim().toLowerCase();
+      const v = row.slice(idx + 1).trim();
+      if (k && v) fixes[k] = v;
+    }
+    saveAutocorrectCustom({ ignored, fixes });
+    setAutocorrectOpen(false);
+    setMessage("Saved custom autocorrect dictionary");
+  }
+
+  function createFromTemplate(tpl: NoteTemplate) {
+    const freshId = crypto.randomUUID();
+    const freshSession = createSession();
+    if (tpl.text) {
+      freshSession.edit(freshSession.first_text_id(), 0, 0, tpl.text, false);
+    }
+    sessions.set(freshId, freshSession);
+    const title = uniqueTitle(
+      tpl.name,
+      notesRef.current.map((n) => n.title),
+    );
+    const fresh: NoteMeta = {
+      id: freshId,
+      title,
+      titleAuto: false,
+      wrap: true,
+      edited: Date.now(),
+    };
+    setNotes((list) => [...list, fresh]);
+    setOrder((list) => [...list, freshId]);
+    activate(freshId);
+    void writeNoteToFolder(fresh, freshSession).then((disk) => {
+      if (disk) setDiskName(freshId, disk);
+    });
+    setMessage(`Created from template "${tpl.name}"`);
+  }
+
   /** Removes a binned sheet for good, including its file in the sync folder. */
   function purgeFromBin(at: number) {
     const entry = bin.find((item) => item.deletedAt === at);
@@ -741,48 +900,33 @@ export function QuireApp() {
   function closeNote(id: string) {
     const meta = notesRef.current.find((n) => n.id === id);
     const fromFocus = view === "focus";
-    const run = () => {
-      // Move to the bin instead of deleting: the file stays on disk until the bin
-      // entry is purged, and Restore brings the sheet back with its file name.
-      const snapshotNote = meta ? storedNoteFromMeta(id, meta) : null;
-      if (snapshotNote) {
-        const deletedAt = Date.now();
-        setBin((list) => [{ note: snapshotNote, deletedAt }, ...list]);
+    // Move straight to the bin (non-destructive) and offer an instant Undo toast.
+    const snapshotNote = meta ? storedNoteFromMeta(id, meta) : null;
+    if (snapshotNote) {
+      const deletedAt = Date.now();
+      setBin((list) => [{ note: snapshotNote, deletedAt }, ...list]);
+      setLastBinnedAt(deletedAt);
+    }
+    sessions.delete(id);
+    dropUrls(id);
+    forgetCard(id);
+    const metaById = new Map(notesRef.current.map((note) => [note.id, note]));
+    const neighbour = neighbourAfterClose(
+      visibleBoardOrder(orderRef.current, metaById, sort),
+      id,
+    );
+    const nextOrder = orderRef.current.filter((item) => item !== id);
+    setNotes((list) => list.filter((item) => item.id !== id));
+    setOrder(nextOrder);
+    if (activeRef.current === id) {
+      if (fromFocus && neighbour) activate(neighbour);
+      else {
+        setActiveId(neighbour);
+        toBoard();
       }
-      sessions.delete(id);
-      dropUrls(id);
-      forgetCard(id);
-      const metaById = new Map(notesRef.current.map((note) => [note.id, note]));
-      const neighbour = neighbourAfterClose(
-        visibleBoardOrder(orderRef.current, metaById, sort),
-        id,
-      );
-      const nextOrder = orderRef.current.filter((item) => item !== id);
-      setNotes((list) => list.filter((item) => item.id !== id));
-      setOrder(nextOrder);
-      if (activeRef.current === id) {
-        // Deleting the open sheet stays in the editor on the neighbouring card.
-        // The board is only for Back, Escape, or an empty desk.
-        if (fromFocus && neighbour) activate(neighbour);
-        else {
-          setActiveId(neighbour);
-          toBoard();
-        }
-      }
-      setTick((n) => n + 1);
-    };
-    // Deleting moves the sheet to the bin, so the dialog says "move to bin" and still
-    // demands an explicit tick. Emptying it from the bin is the irreversible step.
-    setAckDelete(false);
-    setAsk({
-      title: "\u26A0 Move this sheet to the bin?",
-      body: `${meta?.title ?? "This sheet"} will leave the board and wait in the bin. You can restore it from Settings \u2192 Bin; deleting it there removes it for good.`,
-      confirm: "Move to bin",
-      tone: "danger",
-      hardConfirm: true,
-      ackLabel: "Yes, move this sheet to the bin",
-      run,
-    });
+    }
+    setMessage(`Moved "${meta?.title ?? "sheet"}" to Bin`);
+    setTick((n) => n + 1);
   }
 
   function rename(id: string, title: string) {
@@ -1730,6 +1874,33 @@ export function QuireApp() {
           return;
         }
       }
+      if (meta && key === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (meta && key === "p") {
+        e.preventDefault();
+        if (view === "focus") window.print();
+        else setPaletteOpen((v) => !v);
+        return;
+      }
+      if (meta && e.key === "\\") {
+        e.preventDefault();
+        setSideCollapsed((v) => !v);
+        return;
+      }
+      if (meta && e.shiftKey && key === "t") {
+        const bridge = desktopBridge();
+        if (bridge?.setAlwaysOnTop && bridge.isAlwaysOnTop) {
+          e.preventDefault();
+          void bridge.isAlwaysOnTop().then((on) => {
+            void bridge.setAlwaysOnTop?.(!on);
+            setMessage(!on ? "Pinned window on top" : "Unpinned window from top");
+          });
+        }
+        return;
+      }
       if (e.key === "F5") {
         e.preventDefault();
         insertDate();
@@ -1831,10 +2002,15 @@ export function QuireApp() {
   if (search && activeId) {
     for (const block of search.byNote.get(activeId)?.blocks ?? []) searchHits.set(block.blockId, block.ranges);
   }
-  const visible = visibleBoardOrder(order, metaById, sort);
-  // The board is always sorted (Last edited or Title), so cards are not dragged
-  // into a hand-kept order any more.
-  const canReorder = false;
+  const allVisible = visibleBoardOrder(order, metaById, sort);
+  const visible = allVisible.filter((id) => {
+    const meta = metaById.get(id);
+    if (!meta) return false;
+    if (tabFilter === "pinned") return meta.pinned === true;
+    if (tabFilter) return meta.tab === tabFilter;
+    return true;
+  });
+  const canReorder = sort === "manual";
   const unsaved = order.filter((id) => sessions.get(id)?.is_dirty()).length;
 
   const cardActions: CardActions = {
@@ -1849,6 +2025,14 @@ export function QuireApp() {
     pin: togglePin,
     setTab: setNoteTab,
     history: (id) => openHistory(id),
+    openNewWindow: desktopBridge()?.openNewWindow
+      ? (id) => {
+          const targetMeta = metaById.get(id);
+          const filePath =
+            folderPath && targetMeta?.diskName ? joinSavePath(folderPath, targetMeta.diskName) : undefined;
+          void desktopBridge()?.openNewWindow?.(filePath).catch(() => showAlert("Could not open a new window."));
+        }
+      : undefined,
   };
 
   const blockId = sel.blockId || session?.first_text_id() || 0;
@@ -1911,6 +2095,92 @@ export function QuireApp() {
     jump: jumpLine,
     close: () => setFindOpen(false),
   };
+  function currentMarkdown(): string {
+    if (!session || !note) return "";
+    const blocks = outlineOf(session).map((item) => {
+      if (item.kind === "text") {
+        return {
+          kind: "text" as const,
+          text: session.text_of(item.id),
+          styles: Array.from(session.line_styles(item.id)),
+        };
+      }
+      if (item.kind === "table") {
+        try {
+          const parsed = JSON.parse(session.table_json(item.id)) as { cols?: number; cells?: { t?: string }[] };
+          return { kind: "table" as const, cols: parsed.cols ?? 0, cells: parsed.cells ?? [] };
+        } catch {
+          return { kind: "table" as const, cols: 0, cells: [] };
+        }
+      }
+      return { kind: "image" as const };
+    });
+    return blocksToMarkdown(note.title, blocks);
+  }
+
+  function transformActiveChecklist(fn: (text: string) => string, label: string) {
+    if (!session) return;
+    const bid = sel.blockId || session.first_text_id();
+    const cur = session.text_of(bid);
+    const next = fn(cur);
+    if (next === cur) {
+      setMessage("No checklist items to update");
+      return;
+    }
+    session.edit(bid, 0, cur.length, next, false);
+    edited();
+    setMessage(label);
+  }
+
+  const selectionWords = (() => {
+    if (!session || sel.end <= sel.start) return 0;
+    const text = session.text_of(blockId).slice(sel.start, sel.end).trim();
+    return text ? text.split(/\s+/).filter(Boolean).length : 0;
+  })();
+
+  const searchSummary = search
+    ? (() => {
+        let totalHits = 0;
+        for (const h of search.byNote.values()) totalHits += h.total;
+        return `${totalHits} ${totalHits === 1 ? "match" : "matches"}`;
+      })()
+    : null;
+
+  const paletteItems: PaletteItem[] = [
+    ...allVisible.map((id) => {
+      const m = metaById.get(id);
+      return {
+        id: `note:${id}`,
+        label: m?.title ?? "Untitled",
+        group: "Sheet" as const,
+        hint: m?.pinned ? "Pinned" : undefined,
+        run: () => activate(id),
+      };
+    }),
+    { id: "act:new", label: "New sheet", group: "Action", shortcut: "Ctrl+N", run: createNote },
+    { id: "act:board", label: "Go to Board", group: "Action", shortcut: "Esc", run: toBoard },
+    { id: "act:side", label: sideCollapsed ? "Show sheet list" : "Hide sheet list", group: "Action", shortcut: "Ctrl+\\", run: () => setSideCollapsed((v) => !v) },
+    { id: "act:print", label: "Print / Save as PDF", group: "Action", shortcut: "Ctrl+P", run: () => window.print() },
+    { id: "act:bin", label: `Open Bin (${bin.length})`, group: "Action", run: () => setBinOpen(true) },
+    { id: "act:dict", label: "Custom autocorrect dictionary", group: "Action", run: openAutocorrectEditor },
+    ...templates.map((tpl) => ({
+      id: `tpl:${tpl.id}`,
+      label: `New from "${tpl.name}"`,
+      group: "Template" as const,
+      run: () => createFromTemplate(tpl),
+    })),
+    ...SKINS.map((s) => ({
+      id: `skin:${s.id}`,
+      label: `Paper: ${s.name}`,
+      group: "Paper" as const,
+      hint: s.blurb,
+      run: () => {
+        setFollowSystemTheme(false);
+        setSkin(s.id);
+      },
+    })),
+  ];
+
   const sheetActions: SheetActions = {
     back: toBoard,
     rename: (title) => activeId && rename(activeId, title),
@@ -1921,6 +2191,31 @@ export function QuireApp() {
     image: () => imageRef.current?.click(),
     wrap: toggleWrap,
     save: (ext) => saveNote(activeId, ext),
+    copyMarkdown: () => {
+      const md = currentMarkdown();
+      void navigator.clipboard?.writeText(md).then(
+        () => setMessage("Copied sheet as Markdown"),
+        () => showAlert("Could not copy Markdown to clipboard."),
+      );
+    },
+    exportMarkdown: () => {
+      if (!note) return;
+      const md = currentMarkdown();
+      const name = safeName(note.title, "md");
+      download(name, md, "text/markdown;charset=utf-8");
+      setMessage(`Exported ${name}`);
+    },
+    printSheet: () => window.print(),
+    saveTemplate: () => {
+      if (!session || !note) return;
+      const text = session.export_text();
+      const tpl: NoteTemplate = { id: crypto.randomUUID(), name: note.title || "Template", text };
+      setTemplates((prev) => [tpl, ...prev.filter((t) => t.name !== tpl.name)].slice(0, 12));
+      setMessage(`Saved "${tpl.name}" as template`);
+    },
+    moveCheckedBottom: () => transformActiveChecklist(moveCheckedToBottom, "Moved checked items to bottom"),
+    clearChecked: () => transformActiveChecklist(clearCheckedLines, "Cleared checked items"),
+    toggleSide: () => setSideCollapsed((v) => !v),
     encoding: (id) => {
       if (!session) return;
       const result = session.set_encoding(id);
@@ -2053,12 +2348,24 @@ export function QuireApp() {
       data-skin={skin}
       data-view={view}
       style={{ ["--editor-size" as string]: `${zoom}px` }}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (e.dataTransfer.types.includes("Files")) setDragOverlay(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOverlay(false);
+      }}
       onDrop={(e) => {
         e.preventDefault();
+        setDragOverlay(false);
         if (e.dataTransfer.files.length) void openFiles(e.dataTransfer.files);
       }}
     >
+      {dragOverlay && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay-card">Drop .papel, .txt, or image files onto the desk</div>
+        </div>
+      )}
       <HeaderStrip
         view={view}
         current={view === "focus" && note ? note.title : "Board"}
@@ -2079,9 +2386,22 @@ export function QuireApp() {
         onNew={createNote}
         onOpen={() => fileRef.current?.click()}
         skin={skin}
-        setSkin={setSkin}
+        setSkin={(next) => {
+          setFollowSystemTheme(false);
+          setSkin(next);
+        }}
+        followSystemTheme={followSystemTheme}
+        setFollowSystemTheme={setFollowSystemTheme}
         autocorrect={autocorrect}
         setAutocorrect={setAutocorrect}
+        onOpenAutocorrect={openAutocorrectEditor}
+        onOpenPalette={() => setPaletteOpen(true)}
+        searchSummary={searchSummary}
+        onClearSearch={() => {
+          setQuery("");
+          setNoteSearch(null);
+        }}
+        selectionWords={selectionWords}
         lastBackup={formatLastBackup(lastBackup)}
         onExportZip={() => {
           const archive = buildArchive(notesRef.current, orderRef.current);
@@ -2107,7 +2427,6 @@ export function QuireApp() {
         }}
         session={session}
         metrics={metrics}
-        message={message}
         total={order.length}
         unsaved={unsaved}
         binCount={bin.length}
@@ -2129,13 +2448,72 @@ export function QuireApp() {
               </button>
             </div>
           ) : (
-            board(false)
+            <>
+              <div className="board-filters" role="toolbar" aria-label="Filter board">
+                <button
+                  type="button"
+                  className={tabFilter === null ? "filter-chip is-on" : "filter-chip"}
+                  aria-pressed={tabFilter === null}
+                  onClick={() => setTabFilter(null)}
+                >
+                  All ({order.length})
+                </button>
+                <button
+                  type="button"
+                  className={tabFilter === "pinned" ? "filter-chip is-on" : "filter-chip"}
+                  aria-pressed={tabFilter === "pinned"}
+                  onClick={() => setTabFilter((v) => (v === "pinned" ? null : "pinned"))}
+                >
+                  Pinned
+                </button>
+                {TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={tabFilter === tab.id ? "filter-chip is-on" : "filter-chip"}
+                    aria-pressed={tabFilter === tab.id}
+                    onClick={() => setTabFilter((v) => (v === tab.id ? null : tab.id))}
+                  >
+                    <span className="filter-dot" style={{ background: tab.color }} aria-hidden="true" />
+                    {tab.name}
+                  </button>
+                ))}
+                {templates.length > 0 && (
+                  <span className="filter-templates">
+                    {templates.slice(0, 3).map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className="filter-chip"
+                        onClick={() => createFromTemplate(tpl)}
+                        title={`New sheet from template "${tpl.name}"`}
+                      >
+                        + {tpl.name}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </div>
+              {visible.length === 0 ? (
+                <div className="empty-sheet">
+                  <h2>No matching sheets</h2>
+                  <p>No cards match the active filter.</p>
+                  <button type="button" className="btn primary" onClick={() => setTabFilter(null)}>
+                    Show all sheets
+                  </button>
+                </div>
+              ) : (
+                board(false)
+              )}
+            </>
           )
         ) : (
-          <div className="focus">
-            <aside className="side" aria-label="Sheets">
-              {visible.length ? board(true) : <p className="side-empty">No sheet matches the search.</p>}
-            </aside>
+          <div className={sideCollapsed ? "focus is-side-collapsed" : "focus"}>
+            {!sideCollapsed && (
+              <aside className="side" aria-label="Sheets">
+                {visible.length ? board(true) : <p className="side-empty">No sheet matches the filter.</p>}
+              </aside>
+            )}
             {session && note ? (
               <Sheet
                 note={note}
@@ -2174,6 +2552,26 @@ export function QuireApp() {
                 skin={skin}
                 sel={sel}
                 zoom={zoom}
+                sideCollapsed={sideCollapsed}
+                diskChanged={diskChanged}
+                onReloadFromDisk={() => {
+                  const dir = folderRef.current;
+                  if (!dir || !note.diskName) return;
+                  void dir
+                    .getFileHandle(note.diskName)
+                    .then((h) => h.getFile())
+                    .then(async (file) => {
+                      const text = await file.text();
+                      const bid = session.first_text_id();
+                      const cur = session.text_of(bid);
+                      session.edit(bid, 0, cur.length, text, false);
+                      setDiskChanged(false);
+                      lastMtimeRef.current = Date.now();
+                      setMessage("Reloaded sheet from disk");
+                      bump();
+                    })
+                    .catch(() => showAlert("Could not reload file from disk."));
+                }}
                 savePath={
                   folderPath
                     ? joinSavePath(
@@ -2248,28 +2646,67 @@ export function QuireApp() {
       />
 
 
+      {paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
+
+      {autocorrectOpen && (
+        <Modal labelledBy="dict-title" className="history-modal" onClose={() => setAutocorrectOpen(false)}>
+          <h2 id="dict-title">Custom autocorrect dictionary</h2>
+          <p className="history-lede">
+            Add words to ignore (comma-separated) or custom replacements (one per line, e.g. <code>btw = by the way</code>).
+          </p>
+          <label className="field">
+            <span>Ignored words</span>
+            <input
+              type="text"
+              className="dict-input"
+              placeholder="e.g. teste, vida, kwin"
+              value={ignoredWordsText}
+              onChange={(e) => setIgnoredWordsText(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Custom replacements (typo = replacement)</span>
+            <textarea
+              className="dict-area"
+              rows={5}
+              placeholder={"btw = by the way\nomw = on my way"}
+              value={customFixesText}
+              onChange={(e) => setCustomFixesText(e.target.value)}
+            />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={() => setAutocorrectOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn primary" onClick={saveAutocorrectEditor}>
+              Save dictionary
+            </button>
+          </div>
+        </Modal>
+      )}
+
       {binOpen && (
-        <div className="modal-back" onMouseDown={() => setBinOpen(false)}>
-          <div
-            className="modal history-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="bin-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <h2 id="bin-title">Bin</h2>
-            <p className="history-lede">
-              Deleted sheets wait here. Restoring puts the sheet back on the board; deleting it
-              from the bin removes it and its file for good.
-            </p>
-            {bin.length === 0 ? (
-              <p className="history-empty">The bin is empty.</p>
-            ) : (
-              <ul className="history-list">
-                {bin.map((entry) => (
+        <Modal labelledBy="bin-title" className="history-modal" onClose={() => setBinOpen(false)}>
+          <h2 id="bin-title">Bin</h2>
+          <p className="history-lede">
+            Deleted sheets wait here. Restoring puts the sheet back on the board; deleting it
+            from the bin removes it and its file for good.
+          </p>
+          {bin.length === 0 ? (
+            <p className="history-empty">The bin is empty.</p>
+          ) : (
+            <ul className="history-list">
+              {bin.map((entry) => {
+                const firstText = entry.note.blocks.find((b) => b.kind === "text");
+                const snippet =
+                  firstText && firstText.kind === "text"
+                    ? firstText.text.replace(/\s+/g, " ").trim().slice(0, 80)
+                    : "";
+                return (
                   <li key={entry.deletedAt} className="history-row">
                     <div className="history-main">
                       <strong>{entry.note.title || "Untitled"}</strong>
+                      {snippet && <span className="history-snippet">{snippet}</span>}
                       <span className="history-meta">
                         Deleted {new Date(entry.deletedAt).toLocaleString()}
                       </span>
@@ -2290,43 +2727,46 @@ export function QuireApp() {
                       </button>
                     </div>
                   </li>
-                ))}
-              </ul>
-            )}
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={() => setBinOpen(false)}>
-                Close
+                );
+              })}
+            </ul>
+          )}
+          <div className="modal-actions">
+            {bin.length > 0 && (
+              <button type="button" className="btn danger" onClick={emptyBin}>
+                Empty bin…
               </button>
-            </div>
+            )}
+            <button type="button" className="btn" onClick={() => setBinOpen(false)}>
+              Close
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {historyId && (
-        <div className="modal-back" onMouseDown={() => setHistoryId(null)}>
-          <div
-            className="modal history-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="version-history-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <h2 id="version-history-title">Version history</h2>
-            <p className="history-lede">
-              Versions of {historyNote?.title ?? "this sheet"}, newest first. Papel keeps one on
-              every save and at most one every two minutes while you type.
+        <Modal labelledBy="version-history-title" className="history-modal" onClose={() => setHistoryId(null)}>
+          <h2 id="version-history-title">Version history</h2>
+          <p className="history-lede">
+            Versions of {historyNote?.title ?? "this sheet"}, newest first. Papel keeps one on
+            every save and at most one every two minutes while you type.
+          </p>
+          {(versions[historyId] ?? []).length === 0 ? (
+            <p className="history-empty">
+              No saved versions yet. Save the sheet, or keep editing for a couple of minutes.
             </p>
-            {(versions[historyId] ?? []).length === 0 ? (
-              <p className="history-empty">
-                No saved versions yet. Save the sheet, or keep editing for a couple of minutes.
-              </p>
-            ) : (
-              <ul className="history-list">
-                {[...(versions[historyId] ?? [])].reverse().map((entry) => (
+          ) : (
+            <ul className="history-list">
+              {[...(versions[historyId] ?? [])].reverse().map((entry) => {
+                const preview = versionPreview(entry.papel);
+                return (
                   <li key={entry.at} className="history-row">
                     <div className="history-main">
                       <strong>{new Date(entry.at).toLocaleString()}</strong>
-                      <span className="history-meta">Saved version</span>
+                      <span className="history-snippet">{preview.snippet}</span>
+                      <span className="history-meta">
+                        {preview.words} {preview.words === 1 ? "word" : "words"}
+                      </span>
                     </div>
                     <div className="history-actions">
                       <button type="button" className="btn" onClick={() => restoreVersion(entry.at)}>
@@ -2337,110 +2777,107 @@ export function QuireApp() {
                       </button>
                     </div>
                   </li>
-                ))}
-              </ul>
-            )}
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={() => setHistoryId(null)}>
-                Close
-              </button>
-            </div>
+                );
+              })}
+            </ul>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="btn" onClick={() => setHistoryId(null)}>
+              Close
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
 
-      {alert && (
-        <div className="toast" role="alert">
-          {alert}
+      {(alert || message) && (
+        <div className={alert ? "toast is-alert" : "toast"} role={alert ? "alert" : "status"}>
+          <span>{alert || message}</span>
+          {!alert && lastBinnedAt !== null && message.startsWith("Moved ") && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                restoreFromBin(lastBinnedAt);
+                setLastBinnedAt(null);
+              }}
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
 
       {folderGate && canPickFolder() && (
-        <div className="modal-back">
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="folder-gate-title"
-          >
-            <h2 id="folder-gate-title">Choose a folder for your sheets</h2>
-            <p>
-              Papel saves every note as a file on your computer. Pick a folder once — new sheets
-              (like Untitled 2.papel) appear there automatically, and the app remembers this folder
-              next time.
-            </p>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn primary"
-                autoFocus
-                onClick={() => {
-                  void (async () => {
-                    try {
-                      if (folderRef.current && (await verifyFolderPermission(folderRef.current, true))) {
-                        await linkFolder(folderRef.current);
-                        setMessage(`Syncing sheets to ${folderPathOf(folderRef.current)}`);
-                        return;
-                      }
-                      const handle = await pickSyncFolder();
-                      if (handle) {
-                        await linkFolder(handle);
-                        setMessage(`Syncing sheets to ${folderPathOf(handle)}`);
-                      }
-                    } catch {
-                      showAlert("Could not open that folder.");
+        <Modal labelledBy="folder-gate-title">
+          <h2 id="folder-gate-title">Choose a folder for your sheets</h2>
+          <p>
+            Papel saves every note as a file on your computer. Pick a folder once — new sheets
+            (like Untitled 2.papel) appear there automatically, and the app remembers this folder
+            next time.
+          </p>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn primary"
+              autoFocus
+              onClick={() => {
+                void (async () => {
+                  try {
+                    if (folderRef.current && (await verifyFolderPermission(folderRef.current, true))) {
+                      await linkFolder(folderRef.current);
+                      setMessage(`Syncing sheets to ${folderPathOf(folderRef.current)}`);
+                      return;
                     }
-                  })();
-                }}
-              >
-                Choose folder…
-              </button>
-            </div>
+                    const handle = await pickSyncFolder();
+                    if (handle) {
+                      await linkFolder(handle);
+                      setMessage(`Syncing sheets to ${folderPathOf(handle)}`);
+                    }
+                  } catch {
+                    showAlert("Could not open that folder.");
+                  }
+                })();
+              }}
+            >
+              Choose folder…
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {ask && (
-        <div className="modal-back" onMouseDown={() => setAsk(null)}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ask-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <h2 id="ask-title">{ask.title}</h2>
-            <p>{ask.body}</p>
-            {ask.hardConfirm && (
-              <label className="modal-ack">
-                <input
-                  type="checkbox"
-                  checked={ackDelete}
-                  autoFocus
-                  onChange={(e) => setAckDelete(e.target.checked)}
-                />
-                <span>{ask.ackLabel ?? "Yes, permanently delete this sheet and its file"}</span>
-              </label>
-            )}
-            <div className="modal-actions">
-              <button type="button" className={ask.hardConfirm ? "btn" : "btn primary"} autoFocus={ask.hardConfirm ? undefined : true} onClick={() => setAsk(null)}>
-                Keep editing
-              </button>
-              <button
-                type="button"
-                className={ask.tone === "danger" ? "btn danger" : "btn"}
-                disabled={ask.hardConfirm && !ackDelete}
-                onClick={() => {
-                  const run = ask.run;
-                  setAsk(null);
-                  run();
-                }}
-              >
-                {ask.confirm}
-              </button>
-            </div>
+        <Modal labelledBy="ask-title" onClose={() => setAsk(null)}>
+          <h2 id="ask-title">{ask.title}</h2>
+          <p>{ask.body}</p>
+          {ask.hardConfirm && (
+            <label className="modal-ack">
+              <input
+                type="checkbox"
+                checked={ackDelete}
+                autoFocus
+                onChange={(e) => setAckDelete(e.target.checked)}
+              />
+              <span>{ask.ackLabel ?? "Yes, permanently delete this sheet and its file"}</span>
+            </label>
+          )}
+          <div className="modal-actions">
+            <button type="button" className={ask.hardConfirm ? "btn" : "btn primary"} autoFocus={ask.hardConfirm ? undefined : true} onClick={() => setAsk(null)}>
+              Keep editing
+            </button>
+            <button
+              type="button"
+              className={ask.tone === "danger" ? "btn danger" : "btn"}
+              disabled={ask.hardConfirm && !ackDelete}
+              onClick={() => {
+                const run = ask.run;
+                setAsk(null);
+                run();
+              }}
+            >
+              {ask.confirm}
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
