@@ -156,7 +156,6 @@ fn main() {
             window::desktop_is_maximized,
             window::desktop_close,
             window::desktop_start_dragging,
-            window::desktop_start_resize_dragging,
             window::desktop_can_snap,
             window::desktop_open_url,
             window::desktop_snap,

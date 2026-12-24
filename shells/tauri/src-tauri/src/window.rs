@@ -1,9 +1,6 @@
 //! Frameless window chrome helpers for the custom title bar.
 
-use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, ResizeDirection, Size,
-    WebviewWindow,
-};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
 
 /// True when the given Linux display environment selects Wayland.
 ///
@@ -103,20 +100,6 @@ pub fn is_safe_http_url(url: &str) -> bool {
     url.len() > prefix_len
 }
 
-fn parse_resize_direction(direction: &str) -> Result<ResizeDirection, String> {
-    match direction {
-        "n" | "North" => Ok(ResizeDirection::North),
-        "s" | "South" => Ok(ResizeDirection::South),
-        "e" | "East" => Ok(ResizeDirection::East),
-        "w" | "West" => Ok(ResizeDirection::West),
-        "ne" | "NorthEast" => Ok(ResizeDirection::NorthEast),
-        "nw" | "NorthWest" => Ok(ResizeDirection::NorthWest),
-        "se" | "SouthEast" => Ok(ResizeDirection::SouthEast),
-        "sw" | "SouthWest" => Ok(ResizeDirection::SouthWest),
-        other => Err(format!("unknown resize direction: {other}")),
-    }
-}
-
 fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window("main")
         .ok_or_else(|| "main window missing".into())
@@ -156,14 +139,6 @@ pub fn desktop_close(app: AppHandle) -> Result<(), String> {
 pub fn desktop_start_dragging(app: AppHandle) -> Result<(), String> {
     main_window(&app)?
         .start_dragging()
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn desktop_start_resize_dragging(app: AppHandle, direction: String) -> Result<(), String> {
-    let dir = parse_resize_direction(&direction)?;
-    main_window(&app)?
-        .start_resize_dragging(dir)
         .map_err(|e| e.to_string())
 }
 

@@ -43,7 +43,25 @@
     isMaximized: () => invoke("desktop_is_maximized"),
     close: () => invoke("desktop_close"),
     startDrag: () => invoke("desktop_start_dragging"),
-    startResizeDrag: (direction) => invoke("desktop_start_resize_dragging", { direction }),
+    startResizeDrag: (direction) => {
+      const map = {
+        n: "North",
+        s: "South",
+        e: "East",
+        w: "West",
+        ne: "NorthEast",
+        nw: "NorthWest",
+        se: "SouthEast",
+        sw: "SouthWest",
+      };
+      const dir = map[direction] || direction;
+      const winApi = window.__TAURI__ && window.__TAURI__.window;
+      const win = winApi && winApi.getCurrentWindow && winApi.getCurrentWindow();
+      if (win && typeof win.startResizeDragging === "function") {
+        return win.startResizeDragging(dir);
+      }
+      return invoke("plugin:window|start_resize_dragging", { label: "main", value: dir });
+    },
     canSnap: () => invoke("desktop_can_snap"),
     openUrl: (url) => invoke("desktop_open_url", { url }),
     snap: (zone) => invoke("desktop_snap", { x: zone.x, y: zone.y, w: zone.w, h: zone.h }),
